@@ -30,7 +30,8 @@ let private snap roots repos services =
       Networks = None
       Access = None
       Role = None
-      Releases = None }
+      Releases = None
+      Launch = None }
 
 let private svc name state = { Name = name; Check = "port 1"; State = state; Detail = "" }
 

@@ -175,6 +175,7 @@ export function App() {
     fetching: (p) => fetching(p),
     pull: approved ? (p) => void doPull(p) : undefined,
     pulling: (p) => running("pull", p),
+    launch: approved && admin && current ? { machineId: current.id, machine: current.name } : undefined,
   };
   // Job failures surface once, as the banner.
   const lastFailed = jobs.find((j) => j.finishedAt && j.ok === false);

@@ -21,6 +21,7 @@
     <Compile Include="SitesTests.fs" />
     <Compile Include="AlertsTests.fs" />
     <Compile Include="ReleasesTests.fs" />
+    <Compile Include="LaunchTests.fs" />
     <Compile Include="ReportTests.fs" />
   </ItemGroup>
 

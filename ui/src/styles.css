@@ -513,3 +513,16 @@ pre.diff .d-del { color: var(--danger); background: #e48a7a12; }
   .relsvcs li { grid-template-columns: 8px minmax(0, 1fr) minmax(0, 1.2fr); }
   .relsvcs li > span:nth-child(4) { display: none; }
 }
+
+/* Quick Launch, inside an open repo row */
+.qlaunch { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); display: grid; gap: 8px; }
+.qhead { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px 16px; }
+.qhead .label b { color: var(--fg); font-weight: 400; }
+.qshell { display: flex; gap: 12px; }
+.qactions { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.qactions li { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 13px; }
+.qactions li > span { min-width: 0; overflow-wrap: anywhere; }
+.qactions li b { font-weight: 500; }
+.qactions li.off b { color: var(--dim1); font-weight: 400; }
+.qactions .btn { flex: none; }
+.qnote { margin: 0; font-size: 12px; }

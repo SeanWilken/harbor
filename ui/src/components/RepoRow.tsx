@@ -3,6 +3,7 @@ import { ago, owner, remoteHost, shortPath } from "../format";
 import { isFetchable, pullBlocker, repoTags } from "../status";
 import { Mark } from "./Mark";
 import { Pill } from "./Pill";
+import { QuickLaunch } from "./QuickLaunch";
 
 /** What the row may offer; absent = not available (e.g. machine not approved). */
 export type RepoActions = {
@@ -11,6 +12,8 @@ export type RepoActions = {
   fetching: (path: string) => boolean;
   pull?: (path: string) => void;
   pulling: (path: string) => boolean;
+  /** Admins on an approved machine: Quick Launch for its checkouts. */
+  launch?: { machineId: number; machine: string };
 };
 
 type Props = {
@@ -97,6 +100,7 @@ function RepoDetail({ repo: r, now, hidden, actions }: { repo: Repo; now: number
         })()}
         {actions.hide && <Pill onClick={() => actions.hide!(r.path, !hidden)}>{hidden ? "unhide" : "hide"}</Pill>}
       </div>
+      {actions.launch && <QuickLaunch machineId={actions.launch.machineId} machine={actions.launch.machine} path={r.path} now={now} />}
     </div>
   );
 }

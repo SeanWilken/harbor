@@ -38,7 +38,7 @@ export type Resources = {
 export type NetAddress = { address: string; prefixLength: number };
 export type NetInterface = { name: string; kind: "ethernet" | "wifi" | "tailnet" | "other"; mac?: string; addresses: NetAddress[]; gateway?: string; gatewayMac?: string };
 /** A way in besides harbor (agent config `access`): a desktop viewer page or an RDP host. */
-export type AccessEntry = { kind: "display" | "rdp"; name?: string; url?: string; host?: string; port?: number };
+export type AccessEntry = { kind: "display" | "rdp" | "ssh"; name?: string; url?: string; host?: string; port?: number; user?: string };
 /** How much outside work a machine takes in a role: heavy work and inference, small jobs, or none. */
 export type Work = "full" | "light" | "none";
 /** A declared role. start/stop are short duty labels, admin-only (absent for viewers and older agents). */
@@ -128,3 +128,9 @@ export type UnitView = {
   machineId: number; machine: string; repoName: string; repoPath: string; repoKey: string;
   unit: ReleaseUnit; recipe: Recipe; saved: boolean; lastRun?: JobInfo; lastStatus?: JobInfo;
 };
+
+// Quick Launch (src/Harbor.Core/Launch.fs)
+export type ClientCommand = { posix: string; powerShell: string };
+export type LaunchAction = { id: string; label: string; subtitle: string; available: boolean; persistent: boolean; command?: ClientCommand };
+export type TermSession = { name: string; created: string; attached: boolean; path: string };
+export type LaunchView = { destination: string; actions: LaunchAction[]; vsCode: string; tmux: boolean; sessions: { session: TermSession; command: ClientCommand }[] };

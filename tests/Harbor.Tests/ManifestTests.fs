@@ -98,9 +98,9 @@ let ``Windows is named by build, not by the 10.0 version it reports`` (build: in
 
 [<Fact>]
 let ``access entries need an address of the right kind`` () =
-    let entry kind url host = { Kind = kind; Name = None; Url = url; Host = host; Port = None } : AccessEntry
+    let entry kind url host = { Kind = kind; Name = None; Url = url; Host = host; Port = None; User = None } : AccessEntry
     Assert.Equal(Some "https://devbox.example.ts.net", (Config.checkAccess (entry "display" (Some "https://devbox.example.ts.net/") None)).Url)
     Assert.Equal(Some "desktop-win", (Config.checkAccess (entry "rdp" None (Some "desktop-win"))).Host)
     Assert.ThrowsAny<exn>(fun () -> Config.checkAccess (entry "display" (Some "file:///etc/passwd") None) |> ignore) |> ignore
     Assert.ThrowsAny<exn>(fun () -> Config.checkAccess (entry "rdp" None None) |> ignore) |> ignore
-    Assert.ThrowsAny<exn>(fun () -> Config.checkAccess (entry "ssh" None (Some "h")) |> ignore) |> ignore
+    Assert.ThrowsAny<exn>(fun () -> Config.checkAccess (entry "ssh" None None) |> ignore) |> ignore

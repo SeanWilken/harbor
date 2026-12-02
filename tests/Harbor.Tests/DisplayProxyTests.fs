@@ -4,7 +4,7 @@ open Xunit
 open Harbor
 open Harbor.Domain
 
-let private display url = Some [| { Kind = "display"; Name = None; Url = Some url; Host = None; Port = None } |]
+let private display url = Some [| { Kind = "display"; Name = None; Url = Some url; Host = None; Port = None; User = None } |]
 let private host = Some "devbox.example.ts.net"
 
 [<Fact>]
@@ -19,7 +19,7 @@ let ``forwards only to the machine's own tailnet name over https`` () =
 [<Fact>]
 let ``nothing to forward without a display entry or a known tailnet name`` () =
     Assert.True(Result.isError (DisplayProxy.upstream host None))
-    Assert.True(Result.isError (DisplayProxy.upstream host (Some [| { Kind = "rdp"; Name = None; Url = None; Host = Some "devbox"; Port = None } |])))
+    Assert.True(Result.isError (DisplayProxy.upstream host (Some [| { Kind = "rdp"; Name = None; Url = None; Host = Some "devbox"; Port = None; User = None } |])))
     Assert.True(Result.isError (DisplayProxy.upstream None (display "https://devbox.example.ts.net")))
 
 [<Fact>]

@@ -111,7 +111,7 @@ let private state name work by : RoleState =
 
 let private snap role : Snapshot =
     { Machine = { Hostname = "h"; Os = "windows"; ScannedAt = DateTimeOffset.Now; ScanMs = 1L; Roots = [||] }
-      Repos = [||]; Services = [||]; Resources = None; Networks = None; Access = None; Role = role; Releases = None }
+      Repos = [||]; Services = [||]; Resources = None; Networks = None; Access = None; Role = role; Releases = None; Launch = None }
 
 [<Fact>]
 let ``a role change is an event, the first default isn't`` () =

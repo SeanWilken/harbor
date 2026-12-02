@@ -145,14 +145,26 @@ type NetInterface =
       GatewayMac: string option }
 
 /// A way into this machine besides harbor, from its config: "display" (a desktop viewer page, e.g.
-/// DisplayOverInternet's receiver, which does its own device pairing) or "rdp" (a Remote Desktop host).
-/// Only addresses: never credentials.
+/// DisplayOverInternet's receiver, which does its own device pairing), "rdp" (a Remote Desktop host)
+/// or "ssh" (an OpenSSH server; the client brings its own keys). Only addresses: never credentials.
 type AccessEntry =
     { Kind: string
       Name: string option
       Url: string option
       Host: string option
-      Port: int option }
+      Port: int option
+      /// The login for "ssh" (added later, so older snapshots still read).
+      User: string option }
+
+/// A program Quick Launch can open, as this machine's login shell finds it.
+type LaunchTool = { Name: string; Path: string }
+
+/// A tmux session harbor started (its name starts with "harbor-").
+type TermSession = { Name: string; Created: DateTimeOffset; Attached: bool; Path: string }
+
+/// What Quick Launch needs from a machine: its login shell, the tools found there, tmux if
+/// installed and harbor's running sessions. None on Windows and older agents.
+type LaunchInfo = { Shell: string; Tools: LaunchTool[]; Tmux: string option; Sessions: TermSession[] }
 
 /// A role this machine's config declares, and how much outside work it takes while in it:
 /// "full" (spare capacity, heavy work and inference welcome), "light" (small jobs only) or "none".
@@ -224,7 +236,8 @@ type Snapshot =
       /// None when the machine declares no roles (and for older agents).
       Role: RoleState option
       /// None for older agents; empty when no repo has a compose file.
-      Releases: ReleaseUnit[] option }
+      Releases: ReleaseUnit[] option
+      Launch: LaunchInfo option }
 
 type OsInfo =
     { Id: string // os-release ID ("zorin", "ubuntu") or "windows"

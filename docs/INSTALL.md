@@ -88,7 +88,8 @@ Harbor and each machine's desktop viewer are separate Home Screen apps.
 ```json
 "access": [
   { "kind": "display", "url": "https://<machine>.<tailnet>.ts.net" },
-  { "kind": "rdp", "host": "<machine>" }
+  { "kind": "rdp", "host": "<machine>" },
+  { "kind": "ssh", "host": "<machine>", "user": "<login>" }
 ]
 ```
 
@@ -108,6 +109,16 @@ Agents pick up config edits by themselves: they check the file every few seconds
 changes to something that loads. `rdp` opens Windows App (Remote Desktop) with that host;
 Windows asks for its own sign-in, and the PC needs Remote Desktop turned on (Windows Pro).
 
+`ssh` adds a Terminal tile (an `ssh://` link: Terminal on a Mac, Blink or Termius on iPad) and
+**Quick Launch** on that machine's repos: open a repo row to copy a command that starts a shell,
+Codex, Claude, OpenCode or agy in that checkout, or open it in VS Code (Remote - SSH). The command
+runs in your own terminal with your device's ssh keys; harbor never holds a key or opens a session.
+Use OpenSSH with keys only (no passwords). With tmux on the host, each launch is a new tmux session
+that survives a closed laptop, and the repo row lists them to reconnect. Linux and macOS hosts only.
+The first connection asks you to confirm the host's key: check it before you accept.
+
+**macOS** isn't supported by the agent yet; [MACOS_PORT.md](MACOS_PORT.md) is the plan.
+
 ## What's not verified yet
 
 - The Windows script and the tray on real Windows (both build for win-x64 here; neither has run on
@@ -116,4 +127,6 @@ Windows asks for its own sign-in, and the PC needs Remote Desktop turned on (Win
 - The `rdp://` link on iPad's Windows App, and dragging tabs to reorder on iPad Safari.
 - Role actions on Windows: `powercfg /setactive` as a standard user, starting apps and `steam://` URLs
   from the agent, and closing apps by their main window.
+- Quick Launch commands end to end from a Mac, iPad or Windows client (the quoting is tested
+  against a real shell here; the ssh hop and tmux sessions aren't).
 - The `/display/<machine>/` pass-through end to end (pairing and the signaling WebSocket) against a mounted viewer.

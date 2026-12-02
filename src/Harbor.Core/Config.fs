@@ -189,7 +189,9 @@ type private HubFile =
       TailscaleSocket: string option
       Sites: SiteFile[] option }
 
-/// display entries need an http(s) URL, rdp entries a host; anything else is a config error.
+let private sshUserOk (u: string) = Text.RegularExpressions.Regex.IsMatch(u, "^[A-Za-z0-9._-]+$")
+
+/// display entries need an http(s) URL, rdp and ssh entries a host; anything else is a config error.
 let checkAccess (a: Domain.AccessEntry) : Domain.AccessEntry =
     let isWeb (u: string) =
         match Uri.TryCreate(u, UriKind.Absolute) with
@@ -200,7 +202,10 @@ let checkAccess (a: Domain.AccessEntry) : Domain.AccessEntry =
     | "display" -> failwith "access: a \"display\" entry needs an http(s) \"url\""
     | "rdp" when a.Host |> Option.exists (String.IsNullOrWhiteSpace >> not) -> a
     | "rdp" -> failwith "access: an \"rdp\" entry needs a \"host\""
-    | k -> failwith $"access: unknown kind '{k}' (display or rdp)"
+    | "ssh" when a.Host |> Option.exists (String.IsNullOrWhiteSpace >> not) && a.User |> Option.forall sshUserOk -> a
+    | "ssh" when a.Host |> Option.exists (String.IsNullOrWhiteSpace >> not) -> failwith "access: an \"ssh\" user is letters, digits, '.', '_' or '-'"
+    | "ssh" -> failwith "access: an \"ssh\" entry needs a \"host\""
+    | k -> failwith $"access: unknown kind '{k}' (display, rdp or ssh)"
 
 /// On-disk role; checkRoles turns it into a RoleConfig.
 type RoleFile =

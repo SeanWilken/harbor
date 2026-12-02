@@ -26,6 +26,8 @@ let snapshot (s: Snapshot) : Snapshot =
         Services = s.Services |> Array.map (fun x -> { x with Detail = "" })
         Resources = s.Resources |> Option.map (fun r -> { r with Top = [||] })
         Networks = s.Networks |> Option.map (Array.map network)
+        // tool paths and open sessions are for admins, who are the only ones who can launch
+        Launch = None
         // the role and its work level are the point; who switched it and what ran are admin detail
         Role =
             s.Role

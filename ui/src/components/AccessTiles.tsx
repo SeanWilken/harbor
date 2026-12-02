@@ -12,6 +12,16 @@ const ScreenIcon = () => (
   </svg>
 );
 
+const TerminalIcon = () => (
+  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden>
+    <rect x="3" y="4" width="18" height="16" rx="1.5" /><path d="M7 9l3 3-3 3M12 15h5" />
+  </svg>
+);
+
+/** ssh:// opens Terminal on a Mac and ssh apps (Blink, Termius) on iPad and iPhone. */
+export const sshLink = (host: string, user?: string, port?: number) =>
+  `ssh://${user ? `${encodeURIComponent(user)}@` : ""}${host}${port && port !== 22 ? `:${port}` : ""}`;
+
 /** Windows App (Microsoft Remote Desktop) on iPad, Mac and Windows opens rdp:// links. */
 export const rdpLink = (host: string, port = 3389) => `rdp://full%20address=s:${host}:${port}`;
 const hostOf = (url: string) => { try { return new URL(url).host; } catch { return url; } };
@@ -66,6 +76,7 @@ const howTo = (kind: string) => kind === "display"
 export function AccessTiles({ machine, access }: { machine: string; access?: AccessEntry[] }) {
   const display = access?.find((a) => a.kind === "display");
   const rdp = access?.find((a) => a.kind === "rdp");
+  const ssh = access?.find((a) => a.kind === "ssh");
   const mount = useMount(machine, display);
   const reach = useReachable(mount ? undefined : display?.url);
   const displayDetail = !display?.url ? "not configured"
@@ -78,6 +89,11 @@ export function AccessTiles({ machine, access }: { machine: string; access?: Acc
         hint={rdp?.host ? "opens Windows App (Remote Desktop); it asks for the Windows sign-in itself" : howTo("rdp")} />
       <Tile href={mount ?? display?.url} here={!!mount} icon={<ScreenIcon />} title={display?.name ?? "Desktop view"} detail={displayDetail}
         hint={display?.url ? "opens this machine\'s display viewer; each device pairs there once with a code from that machine" : howTo("display")} />
+      {ssh?.host && (
+        <Tile href={sshLink(ssh.host, ssh.user, ssh.port)} icon={<TerminalIcon />} title={ssh.name ?? "Terminal"}
+          detail={`ssh ${ssh.user ? `${ssh.user}@` : ""}${ssh.host}${ssh.port && ssh.port !== 22 ? ` -p ${ssh.port}` : ""}`}
+          hint="opens an ssh app on this device with its own keys; open a repo for Quick Launch in a checkout" />
+      )}
     </div>
   );
 }

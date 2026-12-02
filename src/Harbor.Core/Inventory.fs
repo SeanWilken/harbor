@@ -86,6 +86,7 @@ type Store(cfg: Config) =
     let mutable manifest: Manifest option = None
     let mutable scanned: Scanned[] = [||]
     let mutable units: ReleaseUnit[] = [||]
+    let mutable tools: LaunchTool[] = [||]
     let mutable fetchErrors: Map<string, string> = Map.empty
     let mutable nextScan = TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
     let mutable machine =
@@ -109,6 +110,8 @@ type Store(cfg: Config) =
                 let! r = scanRepos cfg
                 scanned <- r
                 units <- detectUnits r
+                let! t = Launch.detectTools ()
+                tools <- t
                 machine <-
                     { machine with
                         ScannedAt = DateTimeOffset.Now
@@ -132,6 +135,8 @@ type Store(cfg: Config) =
             let running = if units.Length = 0 then Task.FromResult [||] else Releases.containers ()
             let repos = scanned |> Array.map (fun s -> { s.Repo with FetchError = fetchErrors.TryFind s.Repo.Path })
             let! running = running
+            let tmux = tools |> Array.tryFind (fun t -> t.Name = "tmux") |> Option.map _.Path
+            let! sessions = Launch.sessions tmux
             return
                 { Machine = machine
                   Repos = repos
@@ -140,7 +145,10 @@ type Store(cfg: Config) =
                   Networks = Some networks
                   Access = (if cfg.Access.Length = 0 then None else Some cfg.Access)
                   Role = None // the agent adds it (Roles.Controller)
-                  Releases = Some(Releases.withRunning running units) }
+                  Releases = Some(Releases.withRunning running units)
+                  Launch =
+                    if OperatingSystem.IsWindows() then None
+                    else Some { Shell = Launch.loginShell (); Tools = tools |> Array.filter (fun t -> t.Name <> "tmux"); Tmux = tmux; Sessions = sessions } }
         }
 
     /// Fetch one repo (by path) or every fetchable repo, then rescan so ahead/behind reflects it.

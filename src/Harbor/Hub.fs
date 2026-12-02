@@ -426,6 +426,25 @@ let mapApi (app: WebApplication) (db: Storage.Db) (links: AgentLink.Registry) (r
                     | Error e -> return problem 409 e
         })) |> ignore
 
+    // ---- Quick Launch: ssh commands for one checkout; the client runs them with its own keys ----
+    app.MapGet("/api/machines/{id}/launch", Func<HttpContext, int64, Task<IResult>>(fun ctx id ->
+        task {
+            if not (isAdmin ctx) then
+                return problem 403 "only hub admins can open sessions on machines"
+            else
+                let path = ctx.Request.Query["path"].ToString()
+                match! db.Snapshot id with
+                | None -> return problem 404 "no report from that machine yet"
+                | Some snap ->
+                    let ssh = snap.Access |> Option.defaultValue [||] |> Array.tryFind (fun a -> a.Kind = "ssh")
+                    match snap.Repos |> Array.tryFind (fun r -> r.Path = path), ssh, snap.Launch with
+                    | None, _, _ -> return problem 404 "not a repo harbor scans on that machine"
+                    | _, None, _ -> return problem 409 "this machine has no ssh access entry in its harbor config"
+                    | _, _, None -> return problem 409 "Quick Launch needs a Linux or macOS host with a current agent"
+                    | Some repo, Some ssh, Some info ->
+                        return Results.Json(Launch.view ssh info repo.Name path DateTimeOffset.Now (Random.Shared.Next()), Config.jsonOptions)
+        })) |> ignore
+
     app.MapGet("/api/machines/{id}/jobs", Func<HttpContext, int64, Task<Storage.JobInfo[]>>(fun ctx id ->
         task {
             let! js = db.Jobs id

@@ -51,7 +51,8 @@ let ``viewers do not see processes, hardware addresses, emails, file names or ra
                                Addresses = [| { Address = "100.64.0.5"; PrefixLength = 32 } |] } |]
           Access = None
           Role = None
-          Releases = None }
+          Releases = None
+          Launch = None }
     let r = Redact.snapshot snap
     Assert.Empty(r.Resources.Value.Top)
     Assert.Equal(Some 5., r.Resources.Value.CpuPercent) // figures stay

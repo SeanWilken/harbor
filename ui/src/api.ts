@@ -1,4 +1,4 @@
-import type { AlertAction, AlertList, JobInfo, MachineSummary, Manifest, ManifestDiff, ManifestInfo, Me, RecapInfo, RecapReport, SharedRepo, Snapshot, SiteSummary, UnitView } from "./types";
+import type { AlertAction, AlertList, JobInfo, MachineSummary, Manifest, ManifestDiff, ManifestInfo, Me, RecapInfo, RecapReport, SharedRepo, Snapshot, SiteSummary, UnitView, LaunchView } from "./types";
 
 async function get<T>(url: string): Promise<T> {
   const r = await fetch(url);
@@ -74,3 +74,9 @@ export const saveRecipe = async (repoKey: string, unit: string, profile: string 
 /** Queue a release (or, with steps ["status"], a migration status check) on the machine with the clone. */
 export const requestRelease = (machineId: number, repoPath: string, unit: string, profile: string | undefined, steps: string[]) =>
   post(`/api/machines/${machineId}/jobs`, { kind: "release", path: repoPath, arg: JSON.stringify({ unit, profile, steps }) });
+/** Quick Launch commands for one checkout (admins). They run on the client, with its own ssh keys. */
+export const fetchLaunch = async (machineId: number, path: string): Promise<LaunchView> => {
+  const r = await fetch(`/api/machines/${machineId}/launch?path=${encodeURIComponent(path)}`);
+  if (!r.ok) throw new Error((await r.json().catch(() => null) as { message?: string } | null)?.message ?? `launch: HTTP ${r.status}`);
+  return r.json() as Promise<LaunchView>;
+};

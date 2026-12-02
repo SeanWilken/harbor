@@ -231,6 +231,17 @@ The hub sends a folder, a profile and step names, never a command; the agent che
 what it finds on disk. What a repo provides (the migration runner contract) is in
 [docs/RELEASE_INTEGRATION.md](docs/RELEASE_INTEGRATION.md).
 
+## Quick Launch
+
+With an `ssh` access entry on a machine (`{ "kind": "ssh", "host": "<machine>", "user": "<login>" }`),
+each of its repo rows offers, for admins: **Open shell**, **New Codex CLI**, **New Claude CLI**,
+**New OpenCode**, **New agy** and **Open in VS Code**, always labelled with the machine they run
+on. The agent reports which of these its login shell can find. Harbor builds the `ssh -t` command for
+a POSIX shell or PowerShell, and you copy it into a terminal on the device you're holding. It runs
+with that device's own keys; harbor holds none and starts nothing. When the host has tmux, every
+launch is a fresh named session that survives a disconnect, and the row lists open ones to
+reconnect. Paths are quoted for the remote shell and tested against one.
+
 ## Work-state report (for people and agents)
 
 `GET /api/report` is the whole fleet's work in one JSON document (`version: 1`; new fields don't

@@ -54,6 +54,7 @@
   // itself) and an RDP host. Addresses only, never credentials.
   "access": [
     { "kind": "display", "url": "https://devbox.example.ts.net" },
-    { "kind": "rdp", "host": "devbox" }
+    { "kind": "rdp", "host": "devbox" },
+    { "kind": "ssh", "host": "devbox", "user": "dev" }
   ]
 }

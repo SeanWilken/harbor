@@ -16,6 +16,7 @@
     <Compile Include="Config.fs" />
     <Compile Include="Services.fs" />
     <Compile Include="Releases.fs" />
+    <Compile Include="Launch.fs" />
     <Compile Include="Resources.fs" />
     <Compile Include="Network.fs" />
     <Compile Include="Manifest.fs" />
