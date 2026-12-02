@@ -100,7 +100,13 @@ type App() =
         tray.ToolTipText <- "harbor\n" + String.Join("\n", lines)
         if key <> lastMenu then // rebuilding an unchanged menu makes some trays flicker
             lastMenu <- key
-            let menu = NativeMenu()
+            // Fill the tray's one menu in place: Avalonia on macOS throws ("The menu being updated
+            // does not match") when a tray icon is given a second NativeMenu.
+            let fresh, menu =
+                match tray.Menu with
+                | null -> true, NativeMenu()
+                | m -> false, m
+            menu.Items.Clear()
             for l in lines do menu.Items.Add(NativeMenuItem(l, IsEnabled = false))
             // this machine's harbor build, and whether the hub knows of newer commits
             let newer = view.Agents |> Array.tryPick (fun a -> a.Update)
@@ -166,7 +172,7 @@ type App() =
                 match this.ApplicationLifetime with
                 | :? IClassicDesktopStyleApplicationLifetime as l -> l.Shutdown()
                 | _ -> ())
-            tray.Menu <- menu
+            if fresh then tray.Menu <- menu
 
     member private this.Refresh(tray: TrayIcon) =
         task {
