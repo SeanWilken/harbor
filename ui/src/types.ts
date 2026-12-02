@@ -133,4 +133,5 @@ export type UnitView = {
 export type ClientCommand = { posix: string; powerShell: string };
 export type LaunchAction = { id: string; label: string; subtitle: string; available: boolean; persistent: boolean; command?: ClientCommand };
 export type TermSession = { name: string; created: string; attached: boolean; path: string };
-export type LaunchView = { destination: string; actions: LaunchAction[]; vsCode: string; tmux: boolean; sessions: { session: TermSession; command: ClientCommand }[] };
+export type LaunchView = { destination: string; actions: LaunchAction[]; vsCode: string; ssh: string; tmux: boolean; sessions: { session: TermSession; command: ClientCommand; attach: string }[] };
+export type StartedSession = { id: number; session: string; attach: string };

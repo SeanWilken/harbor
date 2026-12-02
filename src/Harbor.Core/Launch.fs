@@ -6,6 +6,7 @@ module Harbor.Launch
 
 open System
 open System.Text
+open System.Text.Json
 open System.Text.RegularExpressions
 open System.Threading.Tasks
 open Harbor.Domain
@@ -98,18 +99,79 @@ let sessionName (repo: string) (action: string) (at: DateTimeOffset) (salt: int)
     let slug = if slug = "" then "repo" else slug.Substring(0, min 24 slug.Length)
     $"harbor-{slug}-{action}-{at:``yyMMdd-HHmmss``}-{salt % 0x10000:x4}"
 
-/// What runs on the host: cd into the checkout and replace the ssh shell with the program, run
-/// through the login shell (PATH from the user's profile, e.g. node for codex).
+let private sessionPattern = Regex("^harbor-[a-z0-9-]{1,96}$")
+
+/// Only names sessionName could have made: they reach tmux as arguments and `-t` targets.
+let sessionOk (name: string) = sessionPattern.IsMatch name
+
+/// The program, as words: through the login shell (PATH from the user's profile, e.g. node for
+/// codex). The tool path is quoted once for the shell's -c.
+let private program (info: LaunchInfo) (tool: LaunchTool option) =
+    match tool with
+    | Some t -> [ info.Shell; "-lic"; sq t.Path ]
+    | None -> [ info.Shell; "-l" ]
+
+/// What runs on the host: cd into the checkout and replace the ssh shell with the program.
 let remoteCommand (info: LaunchInfo) (path: string) (tool: LaunchTool option) (tmuxSession: string option) =
-    let program =
-        match tool with
-        | Some t -> [ sq info.Shell; "-lic"; sq (sq t.Path) ]
-        | None -> [ sq info.Shell; "-l" ]
+    let program = program info tool |> List.map sq
     match tmuxSession, info.Tmux with
     | Some name, Some tmux -> String.Join(" ", [ "exec"; sq tmux; "new-session"; "-s"; sq name; "-c"; sq path ] @ program)
     | _ -> String.Join(" ", [ "cd"; sq path; "&&"; "exec" ] @ program)
 
 let attachCommand (tmux: string) (name: string) = $"exec {sq tmux} attach-session -t {sq name}"
+
+// ---- starting a session on the host (agent), for clients that can't run the ssh command ----
+
+/// A "launch" job's arg: one catalog action, in a detached tmux session the hub named.
+type Start = { Action: string; Session: string }
+
+let encodeStart (s: Start) = JsonSerializer.Serialize(s, Config.jsonOptions)
+
+let decodeStart (arg: string) =
+    try
+        match JsonSerializer.Deserialize<Start>(arg, Config.jsonOptions) with
+        | null -> Error "empty launch request"
+        | s -> Ok s
+    with ex ->
+        Error $"unreadable launch request: {ex.Message}"
+
+/// The tmux binary and the tool for a request this host can run: a catalog action whose program
+/// it has, a harbor session name, and tmux to keep the session after the job ends.
+let checkStart (info: LaunchInfo) (req: Start) : Result<string * LaunchTool option, string> =
+    let found name = info.Tools |> Array.tryFind (fun t -> t.Name = name)
+    match info.Tmux, catalog |> Array.tryFind (fun a -> a.Id = req.Action) with
+    | None, _ -> Error "starting a session on the host needs tmux there"
+    | _, None -> Error $"'{req.Action}' isn't a Quick Launch action"
+    | _, _ when not (sessionOk req.Session) -> Error "not a harbor session name"
+    | Some tmux, Some { Tool = Some name } ->
+        match found name with
+        | Some t -> Ok(tmux, Some t)
+        | None -> Error $"{name} isn't installed on this host"
+    | Some tmux, Some _ -> Ok(tmux, None)
+
+/// tmux new-session, detached, as an argv (no shell between the agent and tmux).
+let startArgv (info: LaunchInfo) (path: string) (tmux: string) (tool: LaunchTool option) (session: string) =
+    [ tmux; "new-session"; "-d"; "-s"; session; "-c"; path ] @ program info tool
+
+/// Under a systemd unit, a tmux server the agent starts would be in the unit's cgroup and die when
+/// the unit restarts; its own scope keeps it.
+let private scope () =
+    if OperatingSystem.IsLinux() && not (String.IsNullOrEmpty(Environment.GetEnvironmentVariable "INVOCATION_ID"))
+       && IO.File.Exists "/usr/bin/systemd-run" then
+        [ "/usr/bin/systemd-run"; "--user"; "--scope"; "--quiet"; "--" ]
+    else
+        []
+
+let start (info: LaunchInfo) (path: string) (req: Start) : Task<bool * string> =
+    task {
+        match checkStart info req with
+        | Error e -> return false, e
+        | Ok(tmux, tool) ->
+            match! Proc.run (TimeSpan.FromSeconds 15.) None [] (scope () @ startArgv info path tmux tool req.Session) with
+            | Ok o when o.Code = 0 -> return true, $"started {req.Session} in {path}\nattach: tmux attach -t {req.Session}"
+            | Ok o -> return false, (o.Err + "\n" + o.Out).Trim()
+            | Error e -> return false, e
+    }
 
 /// ssh's destination and port options from an "ssh" access entry.
 let target (ssh: AccessEntry) =
@@ -126,7 +188,15 @@ let client (ssh: AccessEntry) (remote: string) : ClientCommand =
     let head = String.Join(" ", [ "ssh"; "-t" ] @ port)
     { Posix = $"{head} {sq dest} {sq remote}"; PowerShell = $"{head} {psq dest} {psq remote}" }
 
+/// ssh://user@host[:port]: terminal apps (Termius, Blink) open it as a connection.
+let sshLink (ssh: AccessEntry) =
+    let user = ssh.User |> Option.map (fun u -> Uri.EscapeDataString u + "@") |> Option.defaultValue ""
+    let port = match ssh.Port with Some p when p <> 22 -> $":{p}" | _ -> ""
+    let host = defaultArg ssh.Host ""
+    $"ssh://{user}{host}{port}"
+
 /// VS Code's Remote-SSH link for a folder: opens on whichever device clicks it.
+
 let vscodeLink (ssh: AccessEntry) (path: string) =
     let dest, _ = target ssh
     let dest = match ssh.Port with Some p when p <> 22 -> $"{dest}:{p}" | _ -> dest
@@ -143,12 +213,15 @@ type LaunchAction =
       Persistent: bool
       Command: ClientCommand option }
 
-type SessionView = { Session: TermSession; Command: ClientCommand }
+/// Command: the whole ssh command; Attach: what to type once already in a shell on the host.
+type SessionView = { Session: TermSession; Command: ClientCommand; Attach: string }
 
 type LaunchView =
     { Destination: string
       Actions: LaunchAction[]
       VsCode: string
+      /// ssh://user@host[:port], which terminal apps (Termius, Blink) open as a connection.
+      Ssh: string
       Tmux: bool
       Sessions: SessionView[] }
 
@@ -171,10 +244,11 @@ let view (ssh: AccessEntry) (info: LaunchInfo) (repoName: string) (path: string)
     { Destination = fst (target ssh)
       Actions = actions
       VsCode = vscodeLink ssh path
+      Ssh = sshLink ssh
       Tmux = info.Tmux.IsSome
       Sessions =
         match info.Tmux with
         | Some tmux ->
             info.Sessions |> Array.filter inRepo |> Array.sortByDescending _.Created
-            |> Array.map (fun s -> { Session = s; Command = client ssh (attachCommand tmux s.Name) })
+            |> Array.map (fun s -> { Session = s; Command = client ssh (attachCommand tmux s.Name); Attach = $"tmux attach -t {sq s.Name}" })
         | None -> [||] }

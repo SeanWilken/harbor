@@ -137,6 +137,14 @@ reports `state = running`. Add it to the `Check` union, `describe` and the confi
   in that probe. Add an `ssh` access entry so other devices can launch here:
   `{ "kind": "ssh", "host": "<mac>", "user": "<login>" }` (System Settings → General → Sharing →
   Remote Login).
+- Seen on the first Mac run: the probe found no tools, not even Homebrew's tmux, while the snapshot
+  reported `/bin/zsh` as the shell. Run the probe by hand the way the agent does
+  (`/bin/zsh -lic '<Launch.probeScript>'` from the LaunchAgent's environment) and see what it
+  prints. Likely causes: `/opt/homebrew/bin` set only in `.zshrc` under a condition that fails
+  without a terminal, the 15 s timeout, or an interactive zsh that fails without a tty.
+- Starting sessions on the host (the `launch` job) runs `tmux new-session -d`. Check that a session
+  survives `launchctl kickstart -k` of the agent: tmux daemonizes, but launchd kills the job's
+  process group unless told not to (`AbandonProcessGroup`).
 
 ## Installing as a LaunchAgent
 

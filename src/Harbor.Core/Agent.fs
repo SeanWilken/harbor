@@ -106,6 +106,9 @@ let runJob (store: Inventory.Store) (allow: string[]) (roles: Roles.Controller) 
                 | "release" ->
                     let! ok, output = store.Release(job.Path, job.Arg)
                     return finish ok output
+                | "launch" ->
+                    let! ok, output = store.Launch(job.Path, job.Arg)
+                    return finish ok output
                 | other -> return finish false $"unknown job kind '{other}'"
             with ex ->
                 return finish false ex.Message

@@ -1,4 +1,4 @@
-import type { AlertAction, AlertList, JobInfo, MachineSummary, Manifest, ManifestDiff, ManifestInfo, Me, RecapInfo, RecapReport, SharedRepo, Snapshot, SiteSummary, UnitView, LaunchView } from "./types";
+import type { AlertAction, AlertList, JobInfo, MachineSummary, Manifest, ManifestDiff, ManifestInfo, Me, RecapInfo, RecapReport, SharedRepo, Snapshot, SiteSummary, UnitView, LaunchView, StartedSession } from "./types";
 
 async function get<T>(url: string): Promise<T> {
   const r = await fetch(url);
@@ -79,4 +79,10 @@ export const fetchLaunch = async (machineId: number, path: string): Promise<Laun
   const r = await fetch(`/api/machines/${machineId}/launch?path=${encodeURIComponent(path)}`);
   if (!r.ok) throw new Error((await r.json().catch(() => null) as { message?: string } | null)?.message ?? `launch: HTTP ${r.status}`);
   return r.json() as Promise<LaunchView>;
+};
+/** Start a Quick Launch action in a detached tmux session on the host (admins); attach from a terminal app. */
+export const startLaunch = async (machineId: number, path: string, action: string): Promise<StartedSession> => {
+  const r = await fetch(`/api/machines/${machineId}/launch`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path, action }) });
+  if (!r.ok) throw new Error((await r.json().catch(() => null) as { message?: string } | null)?.message ?? `start: HTTP ${r.status}`);
+  return r.json() as Promise<StartedSession>;
 };

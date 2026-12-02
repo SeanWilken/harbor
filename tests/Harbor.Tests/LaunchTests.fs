@@ -74,3 +74,47 @@ let ``an ssh entry needs a host and a plain user name`` () =
     Assert.Equal(ssh, Config.checkAccess ssh)
     Assert.Throws<exn>(fun () -> Config.checkAccess { ssh with Host = None } |> ignore) |> ignore
     Assert.Throws<exn>(fun () -> Config.checkAccess { ssh with User = Some "x; rm -rf ~" } |> ignore) |> ignore
+
+[<Fact>]
+let ``a start request names a catalog action the host can run, and a harbor session`` () =
+    let info : LaunchInfo = { Shell = "/bin/sh"; Tools = [| { Name = "codex"; Path = "/bin/codex" } |]; Tmux = Some "/usr/bin/tmux"; Sessions = [||] }
+    let ok (r: Result<_, string>) = Result.isOk r
+    Assert.True(ok (Launch.checkStart info { Action = "codex"; Session = "harbor-app-codex-261201-120000-00ab" }))
+    Assert.True(ok (Launch.checkStart info { Action = "shell"; Session = "harbor-app-shell-1" }))
+    Assert.False(ok (Launch.checkStart info { Action = "claude"; Session = "harbor-app-claude-1" }))
+    Assert.False(ok (Launch.checkStart info { Action = "rm"; Session = "harbor-app-rm-1" }))
+    for bad in [ "mine"; "harbor-"; "harbor-a;b"; "harbor-a b"; "harbor-A"; "harbor-a:0" ] do
+        Assert.False(ok (Launch.checkStart info { Action = "shell"; Session = bad }), bad)
+    Assert.False(ok (Launch.checkStart { info with Tmux = None } { Action = "shell"; Session = "harbor-app-shell-1" }))
+    Assert.Equal("ssh://dev@devbox", Launch.sshLink ssh)
+    Assert.Equal("ssh://devbox:2222", Launch.sshLink { ssh with User = None; Port = Some 2222 })
+
+[<Fact>]
+let ``a started session runs the tool in the checkout, detached`` () =
+    match Environment.GetEnvironmentVariable "PATH" |> Option.ofObj |> Option.map (fun p -> p.Split ':' |> Array.map (fun d -> Path.Combine(d, "tmux")) |> Array.tryFind File.Exists) |> Option.flatten with
+    | None -> () // no tmux on this machine
+    | Some tmuxBin ->
+        let root = Path.Combine(Path.GetTempPath(), $"harbor-start-{Guid.NewGuid():N}")
+        let repo = Path.Combine(root, "it's a $HOME repo")
+        Directory.CreateDirectory repo |> ignore
+        let socket = $"harbortest{Guid.NewGuid():N}"
+        try
+            let out = Path.Combine(root, "out")
+            let tool = Path.Combine(root, "fake agent")
+            File.WriteAllText(tool, $"#!/bin/sh\npwd > '{out}'\n")
+            File.SetUnixFileMode(tool, UnixFileMode.UserRead ||| UnixFileMode.UserWrite ||| UnixFileMode.UserExecute)
+            // tmux on a private server, so the test never touches the user's sessions
+            let wrapper = Path.Combine(root, "tmux")
+            File.WriteAllText(wrapper, $"#!/bin/sh\nexec '{tmuxBin}' -L {socket} \"$@\"\n")
+            File.SetUnixFileMode(wrapper, UnixFileMode.UserRead ||| UnixFileMode.UserWrite ||| UnixFileMode.UserExecute)
+            let info : LaunchInfo = { Shell = "/bin/sh"; Tools = [| { Name = "codex"; Path = tool } |]; Tmux = Some wrapper; Sessions = [||] }
+            let ok, msg = (Launch.start info repo { Action = "codex"; Session = "harbor-test-codex-1" }).Result
+            Assert.True(ok, msg)
+            let mutable tries = 0
+            while not (File.Exists out) && tries < 50 do
+                Threading.Thread.Sleep 100
+                tries <- tries + 1
+            Assert.Equal(repo, File.ReadAllText(out).Trim())
+        finally
+            sh $"'{tmuxBin}' -L {socket} kill-server 2>/dev/null; true" [] |> ignore
+            Directory.Delete(root, true)

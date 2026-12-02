@@ -131,9 +131,10 @@ type HiddenBody = { Path: string; Hidden: bool }
 type AckBody = { Ids: int64[] option }
 type AlertView = { Alert: Storage.Alert; Actions: Alerts.Action[] }
 type RecipeBody = { RepoKey: string; Unit: string; Profile: string option; Steps: string[] }
+type StartBody = { Path: string; Action: string }
 
 /// Must match the job.kind check in db/up.
-let knownJobs = [| "fetch"; "pull"; "diff"; "role"; "release" |]
+let knownJobs = [| "fetch"; "pull"; "diff"; "role"; "release"; "launch" |]
 
 /// A diff names one repo and a commit or "worktree"; a role switch names one of the machine's
 /// declared roles; a release names a repo and a request its units allow (both checked against the
@@ -146,6 +147,7 @@ let checkJob (declared: RoleInfo[]) (units: ReleaseUnit[]) (body: JobBody) : Res
         |> Result.bind (Releases.check (units |> Array.filter (fun u -> u.Repo = p)))
         |> Result.map ignore
     | "release", _, _ -> Error "a release names a repo path and a request"
+    | "launch", _, _ -> Error "sessions start through POST /api/machines/{id}/launch, which names them"
     | "diff", Some _, Some a when a = "worktree" || GitParse.isSha a -> Ok()
     | "diff", _, _ -> Error "a diff needs a repo path and a commit id or 'worktree'"
     | "role", None, Some r when declared |> Array.exists (fun d -> d.Name = r) -> Ok()
@@ -443,6 +445,31 @@ let mapApi (app: WebApplication) (db: Storage.Db) (links: AgentLink.Registry) (r
                     | _, _, None -> return problem 409 "Quick Launch needs a Linux or macOS host with a current agent"
                     | Some repo, Some ssh, Some info ->
                         return Results.Json(Launch.view ssh info repo.Name path DateTimeOffset.Now (Random.Shared.Next()), Config.jsonOptions)
+        })) |> ignore
+
+    // Start one action in a detached tmux session on the host, for a client that can't run the ssh
+    // command (a phone): it attaches from its own terminal app.
+    app.MapPost("/api/machines/{id}/launch", Func<HttpContext, int64, StartBody, Task<IResult>>(fun ctx id body ->
+        task {
+            if not (isAdmin ctx) then
+                return problem 403 "only hub admins can open sessions on machines"
+            else
+                match! db.Snapshot id with
+                | None -> return problem 404 "no report from that machine yet"
+                | Some snap ->
+                    match snap.Repos |> Array.tryFind (fun r -> r.Path = body.Path), snap.Launch with
+                    | None, _ -> return problem 404 "not a repo harbor scans on that machine"
+                    | _, None -> return problem 409 "Quick Launch needs a Linux or macOS host with a current agent"
+                    | Some repo, Some info ->
+                        let req: Launch.Start =
+                            { Action = body.Action
+                              Session = Launch.sessionName repo.Name body.Action DateTimeOffset.Now (Random.Shared.Next()) }
+                        match Launch.checkStart info req with
+                        | Error e -> return problem 409 e
+                        | Ok _ ->
+                            match! db.RequestJob(id, "launch", Some body.Path, Some(Launch.encodeStart req), actor ctx) with
+                            | Ok jobId -> return Results.Json({| id = jobId; session = req.Session; attach = $"tmux attach -t {req.Session}" |}, statusCode = Nullable 202)
+                            | Error e -> return problem 409 e
         })) |> ignore
 
     app.MapGet("/api/machines/{id}/jobs", Func<HttpContext, int64, Task<Storage.JobInfo[]>>(fun ctx id ->

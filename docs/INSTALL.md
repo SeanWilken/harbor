@@ -115,6 +115,8 @@ Codex, Claude, OpenCode or agy in that checkout, or open it in VS Code (Remote -
 runs in your own terminal with your device's ssh keys; harbor never holds a key or opens a session.
 Use OpenSSH with keys only (no passwords). With tmux on the host, each launch is a new tmux session
 that survives a closed laptop, and the repo row lists them to reconnect. Linux and macOS hosts only.
+From a phone, add `"launch"` to that machine's `agent.allow`: the row's **terminal app** mode
+starts the session on the host, and Termius or Blink attaches to it.
 The first connection asks you to confirm the host's key: check it before you accept.
 
 **macOS** isn't supported by the agent yet; [MACOS_PORT.md](MACOS_PORT.md) is the plan.
@@ -128,5 +130,6 @@ The first connection asks you to confirm the host's key: check it before you acc
 - Role actions on Windows: `powercfg /setactive` as a standard user, starting apps and `steam://` URLs
   from the agent, and closing apps by their main window.
 - Quick Launch commands end to end from a Mac, iPad or Windows client (the quoting is tested
-  against a real shell here; the ssh hop and tmux sessions aren't).
+  against a real shell here, and starting a session on the host against real tmux; the ssh hop
+  isn't). Termius opening the `ssh://` link on iPhone.
 - The `/display/<machine>/` pass-through end to end (pairing and the signaling WebSocket) against a mounted viewer.

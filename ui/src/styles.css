@@ -526,3 +526,9 @@ pre.diff .d-del { color: var(--danger); background: #e48a7a12; }
 .qactions li.off b { color: var(--dim1); font-weight: 400; }
 .qactions .btn { flex: none; }
 .qnote { margin: 0; font-size: 12px; }
+.qbtns { display: inline-flex; gap: 6px; flex-wrap: wrap; flex: none; }
+.qstarted { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px 12px; font-size: 13px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.qstarted.running { border-color: var(--ok); }
+.qstarted.failed { border-color: var(--danger); }
+.qstarted b { font-weight: 500; }
+.qnote .btn { font-size: 12px; padding: 2px 8px; }

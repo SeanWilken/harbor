@@ -242,6 +242,20 @@ with that device's own keys; harbor holds none and starts nothing. When the host
 launch is a fresh named session that survives a disconnect, and the row lists open ones to
 reconnect. Paths are quoted for the remote shell and tested against one.
 
+A phone or tablet can't run the ssh command, so the row's **terminal app** mode (the default on
+iPhone and iPad) starts the session on the host instead. **Start on host** queues a `launch` job.
+The agent starts the program in a detached tmux session in that checkout, and the row offers
+**open terminal app**, an `ssh://` link that Termius or Blink opens, and **copy attach**
+(`tmux attach -t harbor-…`). The job names one catalog action and a session name the hub made,
+never a command. Linux and macOS hosts with tmux only, and only where the machine opts in:
+
+```jsonc
+{ "agent": { "hub": "https://<hub>", "allow": ["fetch", "pull", "diff", "launch"] } }
+```
+
+Under systemd the agent starts tmux in its own scope (`systemd-run --user --scope`), so sessions
+outlive an agent restart.
+
 ## Work-state report (for people and agents)
 
 `GET /api/report` is the whole fleet's work in one JSON document (`version: 1`; new fields don't

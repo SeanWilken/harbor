@@ -124,7 +124,13 @@ type Store(cfg: Config) =
                 gate.Release() |> ignore
         }
 
-    member _.Snapshot() : Task<Snapshot> =
+    member private _.Tmux = tools |> Array.tryFind (fun t -> t.Name = "tmux") |> Option.map _.Path
+
+    member private this.LaunchInfo(sessions) =
+        if OperatingSystem.IsWindows() then None
+        else Some { Shell = Launch.loginShell (); Tools = tools |> Array.filter (fun t -> t.Name <> "tmux"); Tmux = this.Tmux; Sessions = sessions }
+
+    member this.Snapshot() : Task<Snapshot> =
         task {
             let services = Services.checkAll cfg.Services
             let resources = sampler.Sample()
@@ -135,8 +141,7 @@ type Store(cfg: Config) =
             let running = if units.Length = 0 then Task.FromResult [||] else Releases.containers ()
             let repos = scanned |> Array.map (fun s -> { s.Repo with FetchError = fetchErrors.TryFind s.Repo.Path })
             let! running = running
-            let tmux = tools |> Array.tryFind (fun t -> t.Name = "tmux") |> Option.map _.Path
-            let! sessions = Launch.sessions tmux
+            let! sessions = Launch.sessions this.Tmux
             return
                 { Machine = machine
                   Repos = repos
@@ -146,9 +151,7 @@ type Store(cfg: Config) =
                   Access = (if cfg.Access.Length = 0 then None else Some cfg.Access)
                   Role = None // the agent adds it (Roles.Controller)
                   Releases = Some(Releases.withRunning running units)
-                  Launch =
-                    if OperatingSystem.IsWindows() then None
-                    else Some { Shell = Launch.loginShell (); Tools = tools |> Array.filter (fun t -> t.Name <> "tmux"); Tmux = tmux; Sessions = sessions } }
+                  Launch = this.LaunchInfo sessions }
         }
 
     /// Fetch one repo (by path) or every fetchable repo, then rescan so ahead/behind reflects it.
@@ -220,6 +223,17 @@ type Store(cfg: Config) =
             | Some p, Some(Ok _) -> return false, $"{p} is not a repo harbor scans here"
             | _, Some(Error e) -> return false, e
             | _ -> return false, "a release names a repo path and a request"
+        }
+
+    /// Start a Quick Launch action in a detached tmux session, in one of the scanned repos.
+    member this.Launch(path: string option, arg: string option) : Task<bool * string> =
+        task {
+            match path, arg |> Option.map Launch.decodeStart, this.LaunchInfo [||] with
+            | _, _, None -> return false, "starting sessions needs a Linux or macOS host"
+            | Some p, Some(Ok req), Some info when scanned |> Array.exists (fun s -> s.Repo.Path = p) -> return! Launch.start info p req
+            | Some p, Some(Ok _), _ -> return false, $"{p} is not a repo harbor scans here"
+            | _, Some(Error e), _ -> return false, e
+            | _ -> return false, "a launch names a repo path and an action"
         }
 
     /// The latest installed-software manifest, once built.
