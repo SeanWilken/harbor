@@ -1,5 +1,6 @@
 /// CPU, memory, GPU, disks, top processes and input idle time. Linux reads /proc; Windows uses
-/// kernel32/user32; both use .NET for processes, drives and uptime. Anything unavailable is None.
+/// kernel32/user32; macOS uses host_statistics, sysctl, vm_stat and ioreg. All use .NET for
+/// processes and drives. Anything unavailable is None.
 module Harbor.Resources
 
 open System
@@ -81,6 +82,78 @@ let top (n: int) (procs: (string * float * int64) seq) : TopProcess[] =
     |> Seq.truncate n
     |> Array.ofSeq
 
+// ---- macOS parsers ----
+
+/// HOST_CPU_LOAD_INFO ticks (user, system, idle, nice) -> (busy, total), like parseProcStat.
+let cpuLoadTicks (ticks: uint32[]) : (int64 * int64) option =
+    if ticks.Length < 4 then None
+    else
+        let user, sys, idle, nice = int64 ticks[0], int64 ticks[1], int64 ticks[2], int64 ticks[3]
+        Some(user + sys + nice, user + sys + idle + nice)
+
+/// `sysctl hw.memsize vm.loadavg kern.boottime` -> name -> value text.
+let parseSysctl (out: string) : Map<string, string> =
+    lines out
+    |> Array.choose (fun l ->
+        match l.IndexOf ':' with
+        | i when i > 0 -> Some(l.Substring(0, i).Trim(), l.Substring(i + 1).Trim())
+        | _ -> None)
+    |> Map.ofArray
+
+/// vm.loadavg: `{ 1.23 1.10 0.98 }` -> 1-minute load.
+let parseVmLoadavg (value: string) = value.Trim('{', '}', ' ').Split(' ', StringSplitOptions.RemoveEmptyEntries) |> Array.tryHead |> Option.bind tryFloat
+
+/// kern.boottime: `{ sec = 1764000000, usec = 123 } Tue Dec  1 ...` -> boot time.
+let parseBoottime (value: string) =
+    let m = Regex.Match(value, @"\bsec\s*=\s*(\d+)")
+    if m.Success then tryInt64 m.Groups[1].Value |> Option.map DateTimeOffset.FromUnixTimeSeconds else None
+
+/// `vm_stat` -> available bytes: free + inactive + speculative + purgeable pages, at the page size
+/// its header states. Close to what Activity Monitor calls available.
+let parseVmStat (out: string) : int64 option =
+    let size =
+        let m = Regex.Match(out, @"page size of (\d+) bytes")
+        if m.Success then tryInt64 m.Groups[1].Value else None
+    let pages key =
+        let m = Regex.Match(out, "^" + Regex.Escape key + @":\s+(\d+)", RegexOptions.Multiline)
+        if m.Success then tryInt64 m.Groups[1].Value else None
+    match size, pages "Pages free" with
+    | Some size, Some free ->
+        let more = [ "Pages inactive"; "Pages speculative"; "Pages purgeable" ] |> List.sumBy (pages >> Option.defaultValue 0L)
+        Some((free + more) * size)
+    | _ -> None
+
+/// `ioreg -c IOHIDSystem -d 4`: `"HIDIdleTime" = 1234567890` (nanoseconds) -> seconds.
+let parseHidIdle (out: string) =
+    let m = Regex.Match(out, @"""HIDIdleTime""\s*=\s*(\d+)")
+    if m.Success then tryInt64 m.Groups[1].Value |> Option.map (fun ns -> ns / 1_000_000_000L) else None
+
+/// `ps -Axo pid=,comm=`: macOS prints the executable's full path (spaces and all), where .NET's
+/// ProcessName is cut short. pid -> executable name.
+let parsePsComm (out: string) : Map<int, string> =
+    lines out
+    |> Array.choose (fun l ->
+        let l = l.Trim()
+        match l.IndexOf ' ' with
+        | i when i > 0 ->
+            match Int32.TryParse(l.Substring(0, i), NumberStyles.Integer, inv) with
+            | true, pid ->
+                let name = l.Substring(i + 1).Trim().Split('/') |> Array.last
+                if name = "" then None else Some(pid, (if name.Length > 40 then name.Substring(0, 40) else name))
+            | _ -> None
+        | _ -> None)
+    |> Map.ofArray
+
+/// APFS puts the system, preboot, VM and recovery volumes beside the data volume, and Xcode mounts
+/// every simulator runtime as a disk image. None of them is a disk the user fills.
+let isMacSystemMount (mount: string) =
+    let m = mount.TrimEnd('/')
+    (m.StartsWith "/System/Volumes/" && m <> "/System/Volumes/Data")
+    || m = "/Volumes/Recovery"
+    || m = "/private/var/vm"
+    || m.StartsWith "/Library/Developer/CoreSimulator/"
+    || m = "/dev"
+
 let private pseudoFs = set [ "squashfs"; "efivarfs"; "tracefs"; "overlay"; "tmpfs"; "devtmpfs"; "ramfs" ]
 
 /// Real disks: fixed or removable, at least 1 GiB, one entry per filesystem (bind mounts like
@@ -144,11 +217,54 @@ module private Win =
         li.Size <- uint32 (Marshal.SizeOf<LastInput>())
         if GetLastInputInfo(&li) then Some(int64 (uint32 Environment.TickCount - li.Time) / 1000L) else None
 
+module private Mac =
+    [<DllImport("/usr/lib/libSystem.dylib")>]
+    extern uint32 mach_host_self()
+
+    [<DllImport("/usr/lib/libSystem.dylib")>]
+    extern int host_statistics(uint32 host, int flavor, uint32[] info, uint32& count)
+
+    /// mach_host_self hands out a port right per call: take one and keep it.
+    let host = lazy (mach_host_self ())
+
+    /// HOST_CPU_LOAD_INFO (3): four natural_t tick counters. They wrap at 2^32, which costs one
+    /// sample its percentage.
+    let cpu () =
+        try
+            let info = Array.zeroCreate<uint32> 4
+            let mutable count = 4u
+            if host_statistics(host.Force(), 3, info, &count) = 0 then cpuLoadTicks info else None
+        with _ ->
+            None
+
 let private isWindows = OperatingSystem.IsWindows()
+let private isMac = OperatingSystem.IsMacOS()
 let private read (path: string) = try Some(File.ReadAllText path) with _ -> None
 
 let private cpuTimes () =
-    if isWindows then Win.cpu () else read "/proc/stat" |> Option.bind parseProcStat
+    if isWindows then Win.cpu ()
+    elif isMac then Mac.cpu ()
+    else read "/proc/stat" |> Option.bind parseProcStat
+
+/// Output of a macOS tool, or None.
+let private tool (argv: string list) : Task<string option> =
+    task {
+        match! Proc.run (TimeSpan.FromSeconds 5.) None [ "LC_ALL", "C" ] argv with
+        | Ok o when o.Code = 0 -> return Some o.Out
+        | _ -> return None
+    }
+
+/// Memory, load and boot time from one sysctl call and one vm_stat.
+let private macStats () =
+    task {
+        let! sys = tool [ "sysctl"; "hw.memsize"; "vm.loadavg"; "kern.boottime" ]
+        let! vm = tool [ "vm_stat" ]
+        let sys = sys |> Option.map parseSysctl |> Option.defaultValue Map.empty
+        let total = sys.TryFind "hw.memsize" |> Option.bind tryInt64
+        let load = sys.TryFind "vm.loadavg" |> Option.bind parseVmLoadavg
+        let boot = sys.TryFind "kern.boottime" |> Option.bind parseBoottime
+        return total, vm |> Option.bind parseVmStat, load, boot
+    }
 
 let private memory () =
     if isWindows then Win.mem ()
@@ -163,6 +279,9 @@ let private idle () : Task<int64 option> =
     task {
         if isWindows then
             return (try Win.idle () with _ -> None)
+        elif isMac then
+            let! o = tool [ "ioreg"; "-c"; "IOHIDSystem"; "-d"; "4" ]
+            return o |> Option.bind parseHidIdle
         else
             let argv =
                 [ "gdbus"; "call"; "--session"; "--dest"; "org.gnome.Mutter.IdleMonitor"
@@ -174,7 +293,7 @@ let private idle () : Task<int64 option> =
 
 /// AMD exposes busy % in sysfs; NVIDIA needs nvidia-smi (on PATH on Linux and Windows).
 let private amdGpus () =
-    if isWindows then [||]
+    if not (OperatingSystem.IsLinux()) then [||]
     else
         try
             Directory.GetDirectories("/sys/class/drm", "card*")
@@ -190,6 +309,7 @@ let private amdGpus () =
 
 let private driveRows () =
     DriveInfo.GetDrives()
+    |> Array.filter (fun d -> not (isMac && isMacSystemMount d.Name))
     |> Array.choose (fun d ->
         try
             if d.IsReady then Some(d.Name, d.DriveType, d.DriveFormat, d.TotalSize, d.AvailableFreeSpace) else None
@@ -197,12 +317,24 @@ let private driveRows () =
             None)
 
 /// (cpu time, rss) per live process keyed by (pid, name) so a reused pid doesn't count.
-let private processTimes () =
+/// `names` overrides .NET's name by pid (macOS, where ProcessName is truncated).
+let private processTimes (names: Map<int, string>) =
     Process.GetProcesses()
     |> Array.choose (fun p ->
         use p = p
-        try Some((p.Id, processName p.ProcessName), (p.TotalProcessorTime, p.WorkingSet64)) with _ -> None)
+        try
+            let name = names.TryFind p.Id |> Option.defaultWith (fun () -> processName p.ProcessName)
+            Some((p.Id, name), (p.TotalProcessorTime, p.WorkingSet64))
+        with _ -> None)
     |> Map.ofArray
+
+let private processNames () : Task<Map<int, string>> =
+    task {
+        if not isMac then return Map.empty
+        else
+            let! o = tool [ "ps"; "-Axo"; "pid=,comm=" ]
+            return o |> Option.map parsePsComm |> Option.defaultValue Map.empty
+    }
 
 /// Keeps the previous CPU readings so each sample reports the average since the last one.
 /// Samples closer than 5 s apart return the cached one, so extra callers don't shrink the window.
@@ -212,7 +344,7 @@ type Sampler() =
     let mutable prevProcs = Map.empty
     let mutable prevAt = Stopwatch.GetTimestamp()
     let mutable last: Resources option = None
-    let mutable nvidia = true // stop trying once nvidia-smi is missing
+    let mutable nvidia = not (OperatingSystem.IsMacOS()) // stop trying once nvidia-smi is missing; Macs have none
 
     let gpus () =
         task {
@@ -235,14 +367,15 @@ type Sampler() =
                 match last with
                 | Some r when Stopwatch.GetElapsedTime(prevAt).TotalSeconds < 5. -> return r
                 | _ ->
+                    let! names = processNames ()
                     if prevCpu.IsNone then // first sample: take a 1 s baseline so it has percentages too
                         prevCpu <- cpuTimes ()
-                        prevProcs <- processTimes ()
+                        prevProcs <- processTimes names
                         prevAt <- Stopwatch.GetTimestamp()
                         do! Task.Delay 1000
                     let cores = Environment.ProcessorCount
                     let cpu = cpuTimes ()
-                    let procs = processTimes ()
+                    let procs = processTimes names
                     let wall = Stopwatch.GetElapsedTime(prevAt).TotalSeconds
                     let shares =
                         procs
@@ -255,14 +388,24 @@ type Sampler() =
                             name, max 0. used, rss)
                     let! gpus = gpus ()
                     let! idle = idle ()
-                    let memTotal, memAvail = memory ()
+                    let! memTotal, memAvail, load, uptime =
+                        if isMac then
+                            task {
+                                let! total, avail, load, boot = macStats ()
+                                // TickCount64 stops while a Mac sleeps; boot time doesn't.
+                                let up = boot |> Option.map (fun b -> int64 (DateTimeOffset.UtcNow - b).TotalSeconds)
+                                return total, avail, load, defaultArg up (Environment.TickCount64 / 1000L)
+                            }
+                        else
+                            let t, a = memory ()
+                            Task.FromResult((t, a, load (), Environment.TickCount64 / 1000L))
                     let r =
                         { Cores = cores
                           CpuPercent = match prevCpu, cpu with Some a, Some b -> percent a b | _ -> None
                           MemTotalBytes = memTotal
                           MemAvailableBytes = memAvail
-                          Load1 = load ()
-                          UptimeSeconds = Environment.TickCount64 / 1000L
+                          Load1 = load
+                          UptimeSeconds = uptime
                           IdleSeconds = idle
                           Gpus = gpus
                           Disks = disks (driveRows ())

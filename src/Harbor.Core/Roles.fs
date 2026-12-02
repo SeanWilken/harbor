@@ -83,12 +83,16 @@ let private command (label: string) (argv: string list) =
     }
 
 let private unit (verb: string) (name: string) =
-    if OperatingSystem.IsWindows() then Task.FromResult($"{verb} {name}: systemd units are Linux only", false)
+    if not (OperatingSystem.IsLinux()) then Task.FromResult($"{verb} {name}: systemd units are Linux only", false)
     else command $"{verb} {name}" [ "systemctl"; "--user"; verb; name ]
 
 /// Other processes with this name (never harbor itself, which may be one of several dotnet hosts).
 let private running (name: string) =
     Process.GetProcessesByName name |> Array.filter (fun p -> p.Id <> Environment.ProcessId)
+
+/// How macOS opens a command like a double-click: `open <url or path>`, or `open -a <App>` by name.
+let macOpen (cmd: string) =
+    if cmd.Contains "://" || cmd.Contains "/" then [ "open"; cmd ] else [ "open"; "-a"; cmd ]
 
 /// Opened like a double-click (apps, files, URLs such as steam://); args mean a plain executable.
 let private startCommand (cmd: string) (args: string[]) : Task<string * bool> =
@@ -98,6 +102,11 @@ let private startCommand (cmd: string) (args: string[]) : Task<string * bool> =
     try
         if others.Length > 0 then
             Task.FromResult($"start {name}: already running", true)
+        elif OperatingSystem.IsMacOS() && args.Length = 0 then
+            task {
+                let! label, ok = command $"start {name}" (macOpen cmd)
+                return (if ok then $"start {name}: started" else label), ok
+            }
         else
             let psi = ProcessStartInfo(cmd, UseShellExecute = (args.Length = 0))
             args |> Array.iter psi.ArgumentList.Add
@@ -108,12 +117,38 @@ let private startCommand (cmd: string) (args: string[]) : Task<string * bool> =
     finally
         for p in others do p.Dispose()
 
-/// Asked to close, never killed: SIGTERM on Linux, the main window's close on Windows.
+/// Asks a Mac app to quit, as its Quit menu item would, so it can save state. Doesn't wait for it,
+/// as SIGTERM doesn't. Prints "asked" or "not running" (no app by that name runs).
+/// The name goes in as an argument, never into the script.
+let macQuitScript =
+    [ "osascript"
+      "-e"; "on run argv"
+      "-e"; "set n to item 1 of argv"
+      "-e"; "if application n is running then"
+      "-e"; "ignoring application responses"
+      "-e"; "tell application n to quit"
+      "-e"; "end ignoring"
+      "-e"; "return \"asked\""
+      "-e"; "end if"
+      "-e"; "return \"not running\""
+      "-e"; "end run" ]
+
+/// Asked to close, never killed: quit for a Mac app, SIGTERM for other processes on Linux and
+/// macOS, the main window's close on Windows.
 let private stopProcess (name: string) =
     task {
-        let ps = running name
+        let! quit =
+            if OperatingSystem.IsMacOS() then
+                task {
+                    match! Proc.run (TimeSpan.FromSeconds 20.) None [] (macQuitScript @ [ name ]) with
+                    | Ok o when o.Code = 0 && o.Out.Trim() = "asked" -> return true
+                    | _ -> return false
+                }
+            else Task.FromResult false
+        let ps = if quit then [||] else running name
         try
-            if ps.Length = 0 then return $"stop {name}: not running", true
+            if quit then return $"stop {name}: asked to quit", true
+            elif ps.Length = 0 then return $"stop {name}: not running", true
             elif OperatingSystem.IsWindows() then
                 let left = ps |> Array.filter (fun p -> not (p.CloseMainWindow())) |> Array.length
                 if left = 0 then return $"stop {name}: asked to close", true
@@ -144,6 +179,9 @@ let apply (role: Config.RoleConfig) : Task<(string * bool) list> =
             let! r = run a true
             out <- r :: out
         match role.Power with
+        | Some p when OperatingSystem.IsMacOS() ->
+            // pmset needs root. Not a failure: it would raise role_failed on every switch.
+            out <- ($"power {p}: not available on macOS", true) :: out
         | Some p ->
             let! r = command $"power {p}" (powerCommand (OperatingSystem.IsWindows()) p)
             out <- r :: out

@@ -23,6 +23,7 @@
     <Compile Include="ReleasesTests.fs" />
     <Compile Include="LaunchTests.fs" />
     <Compile Include="ReportTests.fs" />
+    <Compile Include="MacOSTests.fs" />
   </ItemGroup>
 
   <ItemGroup>

@@ -38,7 +38,8 @@
     { "name": "postgres", "check": { "kind": "port", "port": 5432 } },
     { "name": "web app", "check": { "kind": "http", "url": "http://127.0.0.1:3000/" } },
     { "name": "db container", "check": { "kind": "podman", "container": "pg" } },
-    { "name": "syncthing", "check": { "kind": "process", "name": "syncthing" } }
+    { "name": "syncthing", "check": { "kind": "process", "name": "syncthing" } },
+    { "name": "mac job", "check": { "kind": "launchd", "label": "com.example.job" } } // macOS: a LaunchAgent in your session
   ],
   // One at a time; the first is the default. work: full | light | none (how much outside work it
   // takes; none also pauses harbor's fetches). Switching into a role runs its stop, power, then

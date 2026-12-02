@@ -11,8 +11,11 @@ open System.Text.RegularExpressions
 open System.Threading.Tasks
 open Harbor.Domain
 
-/// Container/VM bridges and virtual adapters say nothing about where the machine is.
-let private virtualName = Regex(@"^(lo|docker|podman|veth|br-|virbr|cni|flannel|vEthernet|vmnet|VirtualBox|Loopback)", RegexOptions.IgnoreCase)
+/// Container/VM bridges and virtual adapters say nothing about where the machine is. On macOS also
+/// the Thunderbolt bridge, AirDrop (awdl, llw), the T2/Apple-silicon internal link (anpi), the
+/// hotspot (ap) and tunnels (gif, stf). utun stays: Tailscale is one, found by its address.
+let private virtualName =
+    Regex(@"^(lo|docker|podman|veth|br-|virbr|cni|flannel|vEthernet|vmnet|VirtualBox|Loopback|bridge\d|awdl|llw|anpi|ap\d|gif|stf)", RegexOptions.IgnoreCase)
 
 let isTailnet (ip: IPAddress) =
     match ip.AddressFamily with
@@ -22,12 +25,32 @@ let isTailnet (ip: IPAddress) =
     | AddressFamily.InterNetworkV6 -> ip.ToString().StartsWith("fd7a:115c:a1e0:", StringComparison.OrdinalIgnoreCase)
     | _ -> false
 
-let kind (name: string) (t: NetworkInterfaceType) (addrs: IPAddress seq) =
+/// `macPorts` is device -> hardware port from `networksetup -listallhardwareports` (macOS only).
+let kindOn (macPorts: Map<string, string>) (name: string) (t: NetworkInterfaceType) (addrs: IPAddress seq) =
+    let port = macPorts.TryFind name
     if name.StartsWith("tailscale", StringComparison.OrdinalIgnoreCase) || Seq.exists isTailnet addrs then "tailnet"
-    // .NET on Linux reports Wi-Fi as Ethernet; sysfs knows better.
+    // .NET on Linux and macOS reports Wi-Fi as Ethernet; sysfs and networksetup know better.
     elif t = NetworkInterfaceType.Wireless80211 || (OperatingSystem.IsLinux() && Directory.Exists $"/sys/class/net/{name}/wireless") then "wifi"
+    elif port |> Option.exists (fun p -> p = "Wi-Fi" || p = "AirPort") then "wifi"
+    elif port |> Option.exists (fun p -> p.Contains "Ethernet" || p.Contains "LAN") then "ethernet"
     elif t = NetworkInterfaceType.Ethernet || t = NetworkInterfaceType.GigabitEthernet || t = NetworkInterfaceType.FastEthernetT then "ethernet"
     else "other"
+
+let kind (name: string) (t: NetworkInterfaceType) (addrs: IPAddress seq) = kindOn Map.empty name t addrs
+
+/// `networksetup -listallhardwareports`: `Hardware Port: Wi-Fi` then `Device: en0` -> en0 -> Wi-Fi.
+let parseHardwarePorts (out: string) : Map<string, string> =
+    let re = Regex(@"^Hardware Port:\s*(.+?)\s*\r?\nDevice:\s*(\S+)", RegexOptions.Multiline)
+    re.Matches out |> Seq.map (fun m -> m.Groups[2].Value, m.Groups[1].Value) |> Map.ofSeq
+
+/// `route -n get default` -> (gateway, interface).
+let parseRouteDefault (out: string) : (string * string) option =
+    let field k =
+        let m = Regex.Match(out, @"^\s*" + k + @":\s*(\S+)", RegexOptions.Multiline)
+        if m.Success then Some m.Groups[1].Value else None
+    match field "gateway", field "interface" with
+    | Some g, Some i when fst (IPAddress.TryParse g) -> Some(g, i) // not `link#4`
+    | _ -> None
 
 let private normMac (s: string) = s.Replace('-', ':').ToLowerInvariant()
 
@@ -39,9 +62,28 @@ let parseArp (text: string) : Map<string, string> =
     |> Seq.filter (fun (_, m) -> m <> "00:00:00:00:00:00")
     |> Map.ofSeq
 
+/// `arp -an` on macOS: `? (192.168.1.1) at a:b:c:d:e:f on en0 ifscope [ethernet]`. macOS drops
+/// leading zeros in each octet; they are put back so MACs compare with other platforms'.
+let parseArpBsd (text: string) : Map<string, string> =
+    let re = Regex(@"\((\d+\.\d+\.\d+\.\d+)\) at ([0-9a-fA-F]{1,2}(?::[0-9a-fA-F]{1,2}){5})\b")
+    re.Matches text
+    |> Seq.map (fun m -> m.Groups[1].Value, m.Groups[2].Value.Split(':') |> Array.map (fun o -> o.PadLeft(2, '0').ToLowerInvariant()) |> String.concat ":")
+    |> Seq.filter (fun (_, m) -> m <> "00:00:00:00:00:00" && m <> "ff:ff:ff:ff:ff:ff")
+    |> Map.ofSeq
+
+let private tool (argv: string list) : Task<string option> =
+    task {
+        match! Proc.run (TimeSpan.FromSeconds 5.) None [ "LC_ALL", "C" ] argv with
+        | Ok o when o.Code = 0 -> return Some o.Out
+        | _ -> return None
+    }
+
 let private arpTable () : Task<Map<string, string>> =
     task {
-        if OperatingSystem.IsWindows() then
+        if OperatingSystem.IsMacOS() then
+            let! o = tool [ "arp"; "-an" ]
+            return o |> Option.map parseArpBsd |> Option.defaultValue Map.empty
+        elif OperatingSystem.IsWindows() then
             match! Proc.run (TimeSpan.FromSeconds 5.) None [] [ "arp"; "-a" ] with
             | Ok o when o.Code = 0 -> return parseArp o.Out
             | _ -> return Map.empty
@@ -58,6 +100,11 @@ let private macOf (n: NetworkInterface) =
 let interfaces () : Task<NetInterface[]> =
     task {
         let! arp = arpTable ()
+        let mac = OperatingSystem.IsMacOS()
+        let! ports = if mac then tool [ "networksetup"; "-listallhardwareports" ] else Task.FromResult None
+        let! route = if mac then tool [ "route"; "-n"; "get"; "default" ] else Task.FromResult None
+        let ports = ports |> Option.map parseHardwarePorts |> Option.defaultValue Map.empty
+        let route = route |> Option.bind parseRouteDefault
         return
             NetworkInterface.GetAllNetworkInterfaces()
             |> Array.filter (fun n ->
@@ -78,9 +125,11 @@ let interfaces () : Task<NetInterface[]> =
                             |> Seq.map (fun g -> g.Address)
                             |> Seq.tryFind (fun a -> a.AddressFamily = AddressFamily.InterNetwork && not (a.Equals IPAddress.Any))
                             |> Option.map string
+                            // .NET may not see a Mac's gateways; the routing table does.
+                            |> Option.orElse (route |> Option.filter (fun (_, i) -> i = n.Name) |> Option.map fst)
                         Some
                             { Name = n.Name
-                              Kind = kind n.Name n.NetworkInterfaceType (addrs |> Seq.map _.Address)
+                              Kind = kindOn ports n.Name n.NetworkInterfaceType (addrs |> Seq.map _.Address)
                               Mac = macOf n
                               Addresses = addrs |> Array.map (fun a -> { Address = string a.Address; PrefixLength = a.PrefixLength })
                               Gateway = gateway

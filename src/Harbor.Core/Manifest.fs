@@ -62,6 +62,58 @@ let parseFlatpak (out: string) : Package[] =
         | [| app |] when app.Trim() <> "" -> Some { Name = app.Trim(); Version = "" }
         | _ -> None)
 
+/// `sw_vers`: `ProductName:\tmacOS` etc. -> key -> value.
+let parseSwVers (out: string) : Map<string, string> =
+    lines out
+    |> Array.choose (fun l ->
+        match l.IndexOf ':' with
+        | i when i > 0 -> Some(l.Substring(0, i).Trim(), l.Substring(i + 1).Trim())
+        | _ -> None)
+    |> Map.ofArray
+
+/// "macOS 26.1", with the rapid security response suffix when there is one: "macOS 26.1 (a)".
+let macName (sw: Map<string, string>) =
+    let product = sw.TryFind "ProductName" |> Option.defaultValue "macOS"
+    match sw.TryFind "ProductVersion" with
+    | None -> product
+    | Some v ->
+        match sw.TryFind "ProductVersionExtra" with
+        | Some x when x <> "" -> $"{product} {v} {x}"
+        | _ -> $"{product} {v}"
+
+/// `brew list --formula --versions` / `--cask --versions`: `name v1 [v2...]`; the last version listed
+/// is the one linked.
+let parseBrewList (out: string) : Package[] =
+    lines out
+    |> Array.choose (fun l ->
+        match l.Split(' ', StringSplitOptions.RemoveEmptyEntries) with
+        | [| name |] -> Some { Name = name; Version = "" }
+        | cols when cols.Length >= 2 -> Some { Name = cols[0]; Version = Array.last cols }
+        | _ -> None)
+
+/// `brew outdated --json=v2` -> (formula upgrades, cask upgrades). installed_versions is an array
+/// (a string in older Homebrew for casks).
+let parseBrewOutdated (json: string) : Upgrade[] * Upgrade[] =
+    try
+        use doc = JsonDocument.Parse json
+        let read (key: string) =
+            match doc.RootElement.TryGetProperty key with
+            | true, arr when arr.ValueKind = JsonValueKind.Array ->
+                [| for e in arr.EnumerateArray() do
+                       let str (k: string) =
+                           match e.TryGetProperty k with
+                           | true, v when v.ValueKind = JsonValueKind.String -> v.GetString() |> Option.ofObj
+                           | true, v when v.ValueKind = JsonValueKind.Array && v.GetArrayLength() > 0 ->
+                               v.EnumerateArray() |> Seq.last |> fun x -> x.GetString() |> Option.ofObj
+                           | _ -> None
+                       match str "name", str "installed_versions", str "current_version" with
+                       | Some n, from, Some t -> yield { Name = n; From = defaultArg from ""; To = t }
+                       | _ -> () |]
+            | _ -> [||]
+        read "formulae", read "casks"
+    with _ ->
+        [||], [||]
+
 /// Sort everything, then hash the content (not the time it was taken).
 let seal (takenAt: DateTimeOffset) (os: OsInfo) (sets: PackageSet[]) (repos: ManifestRepo[]) : Manifest =
     let sets =
@@ -104,14 +156,16 @@ let diff (a: Manifest) (b: Manifest) : PackageChange[] =
 
 // ---- collectors ----
 
-let private run (argv: string list) : Task<Result<string, string> option> =
+let private runWith (env: (string * string) list) (argv: string list) : Task<Result<string, string> option> =
     task {
-        match! Proc.run (TimeSpan.FromSeconds 60.) None [ "LC_ALL", "C" ] argv with
+        match! Proc.run (TimeSpan.FromSeconds 60.) None (("LC_ALL", "C") :: env) argv with
         | Ok o when o.Code = 0 -> return Some(Ok o.Out)
         | Ok o -> return Some(Error((if o.Err.Trim() = "" then $"exit {o.Code}" else o.Err.Trim()).Split('\n')[0]))
         | Error e when e.Contains "No such file" || e.Contains "cannot find" || e.Contains "not found" -> return None // not installed
         | Error e -> return Some(Error e)
     }
+
+let private run argv = runWith [] argv
 
 let private set manager (packages: Result<Package[], string>) (upgrades: Upgrade[]) =
     match packages with
@@ -142,6 +196,31 @@ let private simple manager argv parse =
         | Some r -> return Some(set manager (r |> Result.map parse) [||])
     }
 
+/// A LaunchAgent's PATH is /usr/bin:/bin:/usr/sbin:/sbin, without Homebrew: look where it installs.
+let private brewPath () =
+    [ "/opt/homebrew/bin/brew"; "/usr/local/bin/brew" ] |> List.tryFind File.Exists |> Option.defaultValue "brew"
+
+/// Homebrew formulae and casks, with upgrades from its local index (no `brew update`).
+let private brew () =
+    task {
+        if not (OperatingSystem.IsMacOS()) then
+            return [||]
+        else
+            let b = brewPath ()
+            let env = [ "HOMEBREW_NO_AUTO_UPDATE", "1"; "HOMEBREW_NO_ANALYTICS", "1"; "HOMEBREW_NO_ENV_HINTS", "1" ]
+            match! runWith env [ b; "list"; "--formula"; "--versions" ] with
+            | None -> return [||] // no Homebrew
+            | Some formulae ->
+                let! casks = runWith env [ b; "list"; "--cask"; "--versions" ]
+                let! outdated = runWith env [ b; "outdated"; "--json=v2" ]
+                let upF, upC = match outdated with Some(Ok o) -> parseBrewOutdated o | _ -> [||], [||]
+                return
+                    [| yield set "brew" (formulae |> Result.map parseBrewList) upF
+                       match casks with
+                       | Some c -> yield set "cask" (c |> Result.map parseBrewList) upC
+                       | None -> () |]
+    }
+
 /// Windows 11 still reports itself as 10.0; build 22000 and later is 11.
 /// EditionID "Professional" -> "Pro", "Core" -> "Home"; DisplayVersion is e.g. "24H2".
 let windowsName (build: int) (edition: string option) (displayVersion: string option) =
@@ -166,15 +245,44 @@ let private windowsDescription () =
         else None
     windowsName Environment.OSVersion.Version.Build (reg "EditionID") (reg "DisplayVersion")
 
-/// The OS as people name it: os-release's PRETTY_NAME on Linux (what .NET reports), "Windows 11 Pro 24H2" on Windows.
+/// sw_vers once per process: the OS can't change under a running agent.
+let private swVers =
+    lazy
+        (if OperatingSystem.IsMacOS() then
+             match (Proc.run (TimeSpan.FromSeconds 5.) None [] [ "sw_vers" ]).Result with
+             | Ok o when o.Code = 0 -> parseSwVers o.Out
+             | _ -> Map.empty
+         else
+             Map.empty)
+
+/// "Darwin 25.1.0 Darwin Kernel Version 25.1.0: ..." (uname -srv) -> "25.1.0".
+let darwinKernel (osDescription: string) =
+    match osDescription.Split(' ', StringSplitOptions.RemoveEmptyEntries) with
+    | parts when parts.Length >= 2 && parts[0] = "Darwin" -> Some parts[1]
+    | _ -> None
+
+let private macVersion () =
+    swVers.Force().TryFind "ProductVersion"
+    |> Option.defaultWith (fun () -> let v = Environment.OSVersion.Version in $"{v.Major}.{v.Minor}")
+
+/// The OS as people name it: os-release's PRETTY_NAME on Linux (what .NET reports), "Windows 11 Pro 24H2" on Windows,
+/// "macOS 26.1" on a Mac.
 let description () =
-    if OperatingSystem.IsWindows() then windowsDescription () else RuntimeInformation.OSDescription
+    if OperatingSystem.IsWindows() then windowsDescription ()
+    elif OperatingSystem.IsMacOS() then
+        let sw = swVers.Force()
+        if sw.IsEmpty then $"macOS {macVersion ()}" else macName sw
+    else RuntimeInformation.OSDescription
 
 let os () : OsInfo =
     let arch = (string RuntimeInformation.OSArchitecture).ToLowerInvariant()
     if OperatingSystem.IsWindows() then
         { Id = "windows"; Version = string Environment.OSVersion.Version; PrettyName = description ()
           Kernel = string Environment.OSVersion.Version; Arch = arch }
+    elif OperatingSystem.IsMacOS() then
+        { Id = "macos"; Version = macVersion (); PrettyName = description ()
+          Kernel = darwinKernel RuntimeInformation.OSDescription |> Option.defaultValue ""
+          Arch = arch }
     else
         let rel = try parseOsRelease (File.ReadAllText "/etc/os-release") with _ -> Map.empty
         let get k d = rel.TryFind k |> Option.defaultValue d
@@ -184,17 +292,19 @@ let os () : OsInfo =
           Kernel = (try File.ReadAllText("/proc/sys/kernel/osrelease").Trim() with _ -> string Environment.OSVersion.Version)
           Arch = arch }
 
-/// Linux package managers for now; Windows (winget) and language-level ones (npm -g, pipx,
-/// dotnet tools) are later collectors.
+/// Linux package managers and Homebrew for now; Windows (winget) and language-level ones (npm -g,
+/// pipx, dotnet tools) are later collectors.
 let collect (repos: Repo[]) : Task<Manifest> =
     task {
         let dpkg = dpkg ()
         let snap = simple "snap" [ "snap"; "list" ] parseSnapList
         let flatpak = simple "flatpak" [ "flatpak"; "list"; "--app"; "--columns=application,version" ] parseFlatpak
+        let brew = brew ()
         let! dpkg = dpkg
         let! snap = snap
         let! flatpak = flatpak
-        let sets = [| dpkg; snap; flatpak |] |> Array.choose id
+        let! brew = brew
+        let sets = Array.append ([| dpkg; snap; flatpak |] |> Array.choose id) brew
         let manifestRepos =
             repos
             |> Array.map (fun r ->

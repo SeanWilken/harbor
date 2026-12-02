@@ -18,6 +18,7 @@ let describe =
     | Port p -> $"port {p}"
     | Http u -> $"http {u}"
     | Podman c -> $"podman {c}"
+    | Launchd l -> $"launchd {l}"
 
 let private state running detail = (if running then Running else Stopped), detail
 
@@ -63,6 +64,31 @@ let private podman (name: string) =
         | Error e -> return Unknown, e
     }
 
+/// `launchctl print`: the job's own `state = running` line (the first one; nested blocks follow).
+let parseLaunchctlState (out: string) =
+    let m = Text.RegularExpressions.Regex.Match(out, @"^\s*state = (.+?)\s*$", Text.RegularExpressions.RegexOptions.Multiline)
+    if m.Success then Some m.Groups[1].Value else None
+
+let private uid =
+    lazy
+        (match (Proc.run timeout None [] [ "id"; "-u" ]).Result with
+         | Ok o when o.Code = 0 -> o.Out.Trim()
+         | _ -> "501")
+
+let private launchd (label: string) =
+    task {
+        if not (OperatingSystem.IsMacOS()) then
+            return Unknown, "launchd is macOS only"
+        else
+            match! Proc.run timeout None [] [ "launchctl"; "print"; $"gui/{uid.Force()}/{label}" ] with
+            | Ok o when o.Code = 0 ->
+                match parseLaunchctlState o.Out with
+                | Some s -> return state (s = "running") s
+                | None -> return Unknown, "no state in launchctl print"
+            | Ok _ -> return state false "not loaded"
+            | Error e -> return Unknown, e
+    }
+
 let private run =
     function
     | Systemd u -> systemd [ "is-active"; u ]
@@ -71,6 +97,7 @@ let private run =
     | Port p -> port p
     | Http u -> httpCheck u
     | Podman c -> podman c
+    | Launchd l -> launchd l
 
 let check (s: ServiceConfig) : Task<ServiceStatus> =
     task {

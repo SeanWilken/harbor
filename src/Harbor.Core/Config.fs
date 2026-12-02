@@ -13,6 +13,8 @@ type Check =
     | Port of port: int
     | Http of url: string
     | Podman of container: string
+    /// A launchd job in the user's GUI domain (macOS): { "kind": "launchd", "label": "..." }.
+    | Launchd of label: string
 
 type ServiceConfig = { Name: string; Check: Check }
 

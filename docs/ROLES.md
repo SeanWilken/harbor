@@ -52,9 +52,9 @@ consent; `agent.allow` doesn't need a `role` entry.
 | `description` | Optional: one sentence on what the machine is for in this role. |
 | `name` | Lowercase `a-z 0-9 -`, up to 32 characters, unique. *Stable.* |
 | `work` | `full`: spare capacity, so heavy work and inference are welcome. `light`: small jobs only. `none`: takes no outside work. *Stable.* |
-| `power` | Optional: `performance`, `balanced` or `power-saver`. Windows uses `powercfg /setactive` with the built-in schemes; Linux uses `powerprofilesctl set`. |
-| `start` | Run when switching *into* the role. Each entry is either `{ "command": …, "args": [...] }` (an app, file or URL, opened like a double-click, and skipped if a process with that name is already running) or `{ "unit": … }` (a systemd user unit, Linux only). |
-| `stop` | Run when switching into the role, before anything starts. Each entry is either `{ "process": … }` (asked to close: SIGTERM on Linux, closing the main window on Windows; never killed) or `{ "unit": … }`. |
+| `power` | Optional: `performance`, `balanced` or `power-saver`. Windows uses `powercfg /setactive` with the built-in schemes; Linux uses `powerprofilesctl set`. macOS has none without root: the switch notes `power …: not available on macOS` and doesn't count it as a failure. |
+| `start` | Run when switching *into* the role. Each entry is either `{ "command": …, "args": [...] }` (an app, file or URL, opened like a double-click, and skipped if a process with that name is already running; on macOS an app name goes to `open -a`, a path or URL to `open`) or `{ "unit": … }` (a systemd user unit, Linux only: refused as failed on macOS and Windows). |
+| `stop` | Run when switching into the role, before anything starts. Each entry is either `{ "process": … }` (asked to close: SIGTERM on Linux, closing the main window on Windows, on macOS an AppleScript `quit` to the app named that, falling back to SIGTERM for plain processes; never killed) or `{ "unit": … }`. |
 
 A role whose `work` is `none` also pauses harbor's own background git fetches and manifest
 rebuilds, so harbor adds no load either. Rescans and pushes continue, so the machine still reports.
