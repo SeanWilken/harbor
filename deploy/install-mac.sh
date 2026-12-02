@@ -5,9 +5,10 @@
 #
 # Needs: .NET 10 SDK (brew install --cask dotnet-sdk), git (Xcode command line tools), Tailscale
 # logged in to the hub's tailnet. It
-#   - builds harbor-agent into ~/.local/share/harbor/agent (symlinked from ~/.local/bin/harbor-agent)
-#     and Harbor.app into ~/Applications, signed ad hoc (HARBOR_SIGN_IDENTITY: a Developer ID instead;
-#     see docs/MACOS_SIGNING.md),
+#   - builds Harbor.app into ~/Applications: the menu-bar tray, with harbor-agent in its own helper
+#     app inside (Contents/Helpers/HarborAgent.app, so macOS can grant it Local Network access;
+#     symlinked from ~/.local/bin/harbor-agent), signed ad hoc (HARBOR_SIGN_IDENTITY: a Developer ID
+#     instead; see docs/MACOS_SIGNING.md),
 #   - writes ~/.config/harbor/config.json on the first run (kept afterwards),
 #   - runs the agent as a LaunchAgent (~/Library/LaunchAgents/local.harbor.agent.plist, log in
 #     ~/Library/Logs/harbor-agent.log), starts the tray at login, and (re)starts both now.
@@ -84,16 +85,23 @@ rm -rf "$share/agent.new" "$share/tray.new"
 dotnet publish "$repo/src/Harbor.Agent" -c Release -r "$rid" -o "$share/agent.new" --nologo -v q
 dotnet publish "$repo/src/Harbor.Tray" -c Release -r "$rid" -o "$share/tray.new" --nologo -v q
 
-# Harbor.app: Info.plist (LSUIElement: menu bar only), the publish output in Contents/MacOS, an icon
+# Harbor.app: Info.plist (LSUIElement: menu bar only), the publish output in Contents/MacOS, an icon,
+# and the agent as a helper app of its own. A bare executable gets no Local Network access (every
+# MAC reads 02:00:00:00:00:00); an app whose Info.plist says why it wants it does.
 echo "assembling $app ..."
 count=$(git -C "$repo" rev-list --count HEAD 2>/dev/null || echo 0)
 bundle="$share/Harbor.app.new"
+helper="$bundle/Contents/Helpers/HarborAgent.app"
 rm -rf "$bundle"
-mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
-sed -e "s/__VERSION__/0.$count/" -e "s/__BUILD__/$count/" "$repo/deploy/macos/Info.plist" > "$bundle/Contents/Info.plist"
+mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources" "$helper/Contents/MacOS"
+version() { sed -e "s/__VERSION__/0.$count/" -e "s/__BUILD__/$count/" "$1"; }
+version "$repo/deploy/macos/Info.plist" > "$bundle/Contents/Info.plist"
+version "$repo/deploy/macos/Agent-Info.plist" > "$helper/Contents/Info.plist"
 printf 'APPL????' > "$bundle/Contents/PkgInfo"
+printf 'APPL????' > "$helper/Contents/PkgInfo"
 cp -R "$share/tray.new/." "$bundle/Contents/MacOS/"
-rm -rf "$share/tray.new"
+cp "$share/agent.new/harbor-agent" "$helper/Contents/MacOS/"
+rm -rf "$share/tray.new" "$share/agent.new"
 # debug symbols and the crash-dump helper aren't needed to run (and createdump would need signing too)
 rm -f "$bundle/Contents/MacOS/createdump" "$bundle/Contents/MacOS/"*.pdb
 if command -v iconutil >/dev/null 2>&1; then
@@ -113,26 +121,25 @@ fi
 identity=${HARBOR_SIGN_IDENTITY:--}
 if [ "$identity" = "-" ]; then
     codesign --force --deep --sign - "$bundle"
-    codesign --force --sign - "$share/agent.new/harbor-agent"
 else
     ent="$repo/deploy/macos/entitlements.plist"
     sign() { codesign --force --timestamp --options runtime --entitlements "$ent" --sign "$identity" "$@"; }
     find "$bundle/Contents/MacOS" -type f -name '*.dylib' | while read -r f; do sign "$f"; done
+    sign "$helper/Contents/MacOS/harbor-agent"
+    sign "$helper"
     sign "$bundle/Contents/MacOS/harbor-tray"
     sign "$bundle"
-    sign "$share/agent.new/harbor-agent"
 fi
-codesign --verify --strict "$bundle"
-codesign --verify "$share/agent.new/harbor-agent"
+codesign --verify --strict --deep "$bundle"
 
 stop_all
 sleep 1
-rm -rf "$share/agent" && mv "$share/agent.new" "$share/agent"
+rm -rf "$share/agent" # where earlier installs kept a bare harbor-agent
 mkdir -p "$HOME/Applications"
 rm -rf "$app" && mv "$bundle" "$app"
 mkdir -p "$HOME/.local/bin" "$agents" "$HOME/Library/Logs"
-ln -sf "$share/agent/harbor-agent" "$HOME/.local/bin/harbor-agent"
-agent="$share/agent/harbor-agent"
+agent="$app/Contents/Helpers/HarborAgent.app/Contents/MacOS/harbor-agent"
+ln -sf "$agent" "$HOME/.local/bin/harbor-agent"
 
 # JSON string escaping for paths and names
 js() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }

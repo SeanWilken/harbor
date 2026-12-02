@@ -7,6 +7,7 @@ open System.IO
 open System.Net
 open System.Net.NetworkInformation
 open System.Net.Sockets
+open System.Runtime.InteropServices
 open System.Text.RegularExpressions
 open System.Threading.Tasks
 open Harbor.Domain
@@ -71,6 +72,64 @@ let parseArpBsd (text: string) : Map<string, string> =
     |> Seq.filter (fun (_, m) -> m <> "00:00:00:00:00:00" && m <> "ff:ff:ff:ff:ff:ff")
     |> Map.ofSeq
 
+/// Hardware address bytes -> "aa:bb:..". None when there is none, or when macOS hides it:
+/// a process without Local Network access sees every MAC as 02:00:00:00:00:00.
+let macAddress (bytes: byte[]) =
+    match bytes |> Array.map (fun x -> x.ToString "x2") |> String.concat ":" with
+    | "" | "00:00:00:00:00:00" | "02:00:00:00:00:00" -> None
+    | m -> Some m
+
+/// The kernel's ARP entries as `sysctl {CTL_NET, PF_ROUTE, 0, AF_INET, NET_RT_FLAGS, RTF_LLINFO}`
+/// returns them (what `arp -an` reads): a run of rt_msghdr (92 bytes, rtm_msglen first) each
+/// followed by the IPv4 sockaddr and, 4-byte aligned after it, the sockaddr_dl with the MAC.
+let parseRouteDump (buf: byte[]) : Map<string, string> =
+    let rec go (off: int) acc =
+        if off + 92 > buf.Length then acc
+        else
+            let len = int (BitConverter.ToUInt16(buf, off))
+            if len < 92 || off + len > buf.Length then acc
+            else
+                let sin = off + 92
+                let sinLen = int buf[sin]
+                let sdl = sin + ((sinLen + 3) &&& ~~~3)
+                let entry =
+                    if sinLen >= 8 && int buf[sin + 1] = int AddressFamily.InterNetwork && sdl + 8 <= off + len then
+                        let nlen, alen = int buf[sdl + 5], int buf[sdl + 6]
+                        let at = sdl + 8 + nlen
+                        if alen = 6 && at + 6 <= off + len then
+                            Some(string (IPAddress(ReadOnlySpan(buf, sin + 4, 4))), macAddress buf[at .. at + 5])
+                        else None
+                    else None
+                let acc =
+                    match entry with
+                    | Some(ip, Some mac) when mac <> "ff:ff:ff:ff:ff:ff" -> Map.add ip mac acc
+                    | _ -> acc
+                go (off + len) acc
+    go 0 Map.empty
+
+module private Bsd =
+    [<DllImport("libc", SetLastError = true)>]
+    extern int sysctl(int[] name, uint32 namelen, byte[] oldp, unativeint& oldlenp, nativeint newp, unativeint newlen)
+
+    /// The size query: no buffer.
+    [<DllImport("libc", EntryPoint = "sysctl", SetLastError = true)>]
+    extern int sysctlSize(int[] name, uint32 namelen, nativeint oldp, unativeint& oldlenp, nativeint newp, unativeint newlen)
+
+    /// In process rather than through `arp`: macOS answers a helper tool with an empty table when
+    /// Local Network access belongs to the app that started it.
+    let arp () =
+        try
+            let mib = [| 4 (* CTL_NET *); 17 (* PF_ROUTE *); 0; 2 (* AF_INET *); 2 (* NET_RT_FLAGS *); 0x400 (* RTF_LLINFO *) |]
+            let mutable size = 0un
+            if sysctlSize(mib, 6u, 0n, &size, 0n, 0un) <> 0 || size = 0un then Map.empty
+            else
+                let buf = Array.zeroCreate<byte> (int size + 1024) // room for entries added in between
+                let mutable got = unativeint buf.Length
+                if sysctl(mib, 6u, buf, &got, 0n, 0un) <> 0 then Map.empty
+                else parseRouteDump buf[.. int got - 1]
+        with _ ->
+            Map.empty
+
 let private tool (argv: string list) : Task<string option> =
     task {
         match! Proc.run (TimeSpan.FromSeconds 5.) None [ "LC_ALL", "C" ] argv with
@@ -81,8 +140,11 @@ let private tool (argv: string list) : Task<string option> =
 let private arpTable () : Task<Map<string, string>> =
     task {
         if OperatingSystem.IsMacOS() then
-            let! o = tool [ "arp"; "-an" ]
-            return o |> Option.map parseArpBsd |> Option.defaultValue Map.empty
+            match Bsd.arp () with
+            | m when not m.IsEmpty -> return m
+            | _ ->
+                let! o = tool [ "arp"; "-an" ]
+                return o |> Option.map parseArpBsd |> Option.defaultValue Map.empty
         elif OperatingSystem.IsWindows() then
             match! Proc.run (TimeSpan.FromSeconds 5.) None [] [ "arp"; "-a" ] with
             | Ok o when o.Code = 0 -> return parseArp o.Out
@@ -90,13 +152,6 @@ let private arpTable () : Task<Map<string, string>> =
         else
             return (try parseArp (File.ReadAllText "/proc/net/arp") with _ -> Map.empty)
     }
-
-/// Hardware address bytes -> "aa:bb:..". None when there is none, or when macOS hides it:
-/// a process without Local Network access sees every MAC as 02:00:00:00:00:00.
-let macAddress (bytes: byte[]) =
-    match bytes |> Array.map (fun x -> x.ToString "x2") |> String.concat ":" with
-    | "" | "00:00:00:00:00:00" | "02:00:00:00:00:00" -> None
-    | m -> Some m
 
 let private macOf (n: NetworkInterface) = macAddress (n.GetPhysicalAddress().GetAddressBytes())
 

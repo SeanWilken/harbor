@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Harbor.app/Contents/Helpers/HarborAgent.app/Contents/Info.plist. deploy/install-mac.sh fills in
+     __VERSION__ and __BUILD__. The agent runs from this bundle, not as a bare executable, because
+     macOS grants Local Network access to an app that says why it wants it: without that, every MAC
+     reads 02:00:00:00:00:00 and the ARP table is empty, so the hub can't tell networks apart. -->
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>harbor agent</string>
+    <key>CFBundleDisplayName</key>
+    <string>harbor agent</string>
+    <key>CFBundleIdentifier</key>
+    <string>local.harbor.agent</string>
+    <key>CFBundleExecutable</key>
+    <string>harbor-agent</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleShortVersionString</key>
+    <string>__VERSION__</string>
+    <key>CFBundleVersion</key>
+    <string>__BUILD__</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <!-- a background process: no Dock icon, no menu bar -->
+    <key>LSBackgroundOnly</key>
+    <true/>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>harbor reports which network this Mac is on (its Wi-Fi or Ethernet address and the router's) to your harbor hub.</string>
+</dict>
+</plist>

@@ -81,13 +81,19 @@ Tailscale logged in to the same tailnet. From a checkout of this repository, no 
 deploy/install-mac.sh --hub http://100.101.1.10:7420 --code ABCD-EFGH
 ```
 
-It builds `harbor-agent` into `~/.local/share/harbor/agent` (linked from `~/.local/bin/harbor-agent`)
-and `Harbor.app` into `~/Applications`, writes `~/.config/harbor/config.json` on the first run
+It builds `Harbor.app` into `~/Applications`, the menu-bar tray with `harbor-agent` inside it as a
+helper app (`Contents/Helpers/HarborAgent.app`, linked from `~/.local/bin/harbor-agent`), writes `~/.config/harbor/config.json` on the first run
 (`--roots '<dir> <dir>'` to choose; by default whichever of `~/Developer`, `~/src`, `~/repos`,
 `~/Projects` exist), then starts the agent as a LaunchAgent (`local.harbor.agent`, restarted if it
 exits, low priority, log in `~/Library/Logs/harbor-agent.log`) and the tray in the menu bar (no Dock
 icon). Both start again at login. `--machine` sets the name; without `--code`, approve the Mac in the
 hub's Pending tab.
+
+**Local Network access.** macOS hides MAC addresses and the ARP table from a process without it, so
+the hub couldn't tell this Mac's Wi-Fi from another network on the same subnet. The agent runs from
+its own app bundle so that macOS can grant it: the first time it asks, allow "harbor agent" to find
+devices on your local network (System Settings → Privacy & Security → Local Network). An ad hoc
+signed build changes identity with each rebuild, so macOS may ask again after an update.
 
 Keep `roots` out of `~/Desktop`, `~/Documents`, `~/Downloads` and iCloud Drive: macOS asks before a
 background process reads those, or silently refuses.

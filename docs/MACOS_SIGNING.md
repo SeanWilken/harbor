@@ -10,9 +10,8 @@ Apple silicon refuses to run any code without a signature, but an **ad hoc** sig
 installer re-signs both after assembling them:
 
 ```sh
-codesign --force --deep --sign - ~/.local/share/harbor/Harbor.app.new
-codesign --force --sign - ~/.local/share/harbor/agent.new/harbor-agent
-codesign --verify --strict ~/Applications/Harbor.app      # check by hand
+codesign --force --deep --sign - ~/.local/share/harbor/Harbor.app.new   # the agent helper app too
+codesign --verify --strict --deep ~/Applications/Harbor.app             # check by hand
 ```
 
 Gatekeeper never looks at this build. It only checks files carrying the `com.apple.quarantine`
@@ -42,8 +41,8 @@ security find-identity -v -p codesigning        # lists "Developer ID Applicatio
 HARBOR_SIGN_IDENTITY="Developer ID Application: <name> (<TEAMID>)" deploy/install-mac.sh
 ```
 
-It signs each `.dylib` in `Harbor.app/Contents/MacOS`, then `harbor-tray`, then the bundle, then
-`harbor-agent`, all with `--options runtime --timestamp` and `deploy/macos/entitlements.plist`.
+It signs inside out: each `.dylib` in `Harbor.app/Contents/MacOS`, then `harbor-agent` and its helper
+app (`Contents/Helpers/HarborAgent.app`), then `harbor-tray`, then the bundle, all with `--options runtime --timestamp` and `deploy/macos/entitlements.plist`.
 The hardened runtime blocks things .NET depends on, so the entitlements allow them back:
 
 | Entitlement | Why |
@@ -83,16 +82,15 @@ If the submission is rejected, `xcrun notarytool log <submission-id> --keychain-
 harbor-notary` names each file at fault: usually a dylib signed without `--options runtime` or
 `--timestamp`.
 
-`harbor-agent` on its own is a bare executable, and a ticket can't be stapled to one. Notarize it
-inside the zip (or a pkg or dmg) it ships in; Gatekeeper then finds the ticket online on first run.
+`harbor-agent` ships inside `Harbor.app`, so the app's ticket covers it.
 
 A distributed build would also need a real bundle identifier in place of the `local.harbor.*`
 labels (in `deploy/macos/Info.plist`, the plists, `src/Harbor.Tray/Launchd.fs` and the
 installer), and an installer that doesn't need the SDK. Neither exists yet: harbor is built where it
 runs.
 
-## Not verified yet
+## Verified
 
-None of this has run on a Mac. The tray and agent were built for `osx-arm64` on Linux and checked as
-Mach-O binaries, and the plists pass `xmllint`. `codesign`, `notarytool`, `launchctl` and the
-Avalonia menu-bar icon are untested.
+On an Apple-silicon Mac: the ad hoc build passes `codesign --verify --strict --deep`, the agent runs
+from its helper app as a LaunchAgent, and the tray shows in the menu bar. Developer ID signing and
+notarization are untested.

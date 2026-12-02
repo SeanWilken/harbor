@@ -50,6 +50,11 @@ let loginItem (label: string) (argv: string list) =
           "    <array>"
           args
           "    </array>"
+          // listed under the harbor app in Login Items, like deploy/macos/local.harbor.tray.plist
+          "    <key>AssociatedBundleIdentifiers</key>"
+          "    <array>"
+          $"        <string>{trayLabel}</string>"
+          "    </array>"
           "    <key>RunAtLoad</key>"
           "    <true/>"
           "    <key>ProcessType</key>"

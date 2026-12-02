@@ -142,8 +142,12 @@ reports `state = running`. Add it to the `Check` union, `describe` and the confi
 
 `deploy/install-mac.sh` (no sudo):
 
-1. `dotnet publish src/Harbor.Agent -c Release -r osx-arm64` into `~/.local/share/harbor/agent`,
-   with a symlink from `~/.local/bin/harbor-agent`.
+1. `dotnet publish src/Harbor.Agent -c Release -r osx-arm64` into a helper app inside the tray's,
+   `Harbor.app/Contents/Helpers/HarborAgent.app` (`deploy/macos/Agent-Info.plist`), with a symlink
+   from `~/.local/bin/harbor-agent`. Not a bare executable: macOS only grants Local Network access to
+   an app whose Info.plist has `NSLocalNetworkUsageDescription`, and without it every MAC reads
+   `02:00:00:00:00:00` and the ARP table is empty, for the agent and for any `arp` it runs (so the
+   agent reads the table in process, through `sysctl`).
 2. Write `~/Library/LaunchAgents/<reverse-dns>.harbor.agent.plist` from a template in `deploy/`:
    `ProgramArguments` = the agent and `--config ~/.config/harbor/harbor.json`, `RunAtLoad`,
    `KeepAlive`, `ProcessType = Background`, `LowPriorityIO`, `Nice = 10`, and logs in
@@ -195,7 +199,9 @@ Written but not yet run on a Mac (see `docs/MACOS_SIGNING.md` for signing):
 - `Update.fs`: run `update-mac.sh` in Terminal;
 - `Program.fs`: `open` for URLs, and no Dock icon (`MacOSPlatformOptions.ShowInDock = false`);
 - `deploy/macos/Info.plist`: `LSUIElement` for `~/Applications/Harbor.app`, which `install-mac.sh`
-  assembles from the tray's publish output (not a single file on macOS).
+  assembles from the tray's publish output (not a single file on macOS);
+- the tray fills its one `NativeMenu` in place: Avalonia on macOS throws when a tray icon is given a
+  second one.
 
 To check on the Mac: the anchor shows in the menu bar and changes colour, the menu opens, nothing
 appears in the Dock or the app switcher, and each item above does what it says.

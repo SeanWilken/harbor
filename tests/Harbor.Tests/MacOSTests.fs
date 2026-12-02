@@ -84,6 +84,27 @@ let ``arp -an fills in macOS's dropped leading zeros`` () =
     Assert.False(m.ContainsKey "192.168.1.255")
     Assert.Equal(Some "01:00:5e:00:00:fb", m.TryFind "224.0.0.251")
 
+/// One rt_msghdr + sockaddr_inarp + sockaddr_dl, as the kernel lays out an ARP entry.
+let private arpEntry (ip: byte[]) (mac: byte[]) =
+    let sdl = Array.concat [ [| 20uy; 18uy (* AF_LINK *); 4uy; 0uy; 6uy (* IFT_ETHER *); 3uy (* "en0" *); byte mac.Length; 0uy |]; "en0"B; mac; Array.zeroCreate 3 ]
+    let sin = Array.concat [ [| 16uy; 2uy (* AF_INET *); 0uy; 0uy |]; ip; Array.zeroCreate 8 ]
+    let len = 92 + sin.Length + sdl.Length
+    let hdr = Array.zeroCreate<byte> 92
+    BitConverter.GetBytes(uint16 len).CopyTo(hdr, 0)
+    Array.concat [ hdr; sin; sdl ]
+
+[<Fact>]
+let ``the kernel's ARP dump gives IP to MAC`` () =
+    let buf =
+        Array.concat
+            [ arpEntry [| 192uy; 168uy; 1uy; 1uy |] [| 0x0auy; 0x0buy; 0x0cuy; 0x0duy; 0x0euy; 0x0fuy |]
+              arpEntry [| 192uy; 168uy; 1uy; 20uy |] [||] // incomplete: no address yet
+              arpEntry [| 192uy; 168uy; 1uy; 255uy |] (Array.create 6 0xffuy) ]
+    let m = Network.parseRouteDump buf
+    Assert.Equal(Some "0a:0b:0c:0d:0e:0f", m.TryFind "192.168.1.1")
+    Assert.Equal(1, m.Count)
+    Assert.True((Network.parseRouteDump buf[.. 100]).IsEmpty) // cut short
+
 [<Fact>]
 let ``a MAC macOS hides is no MAC`` () =
     Assert.Equal(Some "0a:1b:2c:3d:4e:5f", Network.macAddress [| 0x0auy; 0x1buy; 0x2cuy; 0x3duy; 0x4euy; 0x5fuy |])
