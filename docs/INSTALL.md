@@ -91,8 +91,9 @@ hub's Pending tab.
 
 **Local Network access.** macOS hides MAC addresses and the ARP table from a process without it, so
 the hub couldn't tell this Mac's Wi-Fi from another network on the same subnet. The agent runs from
-its own app bundle so that macOS can grant it: the first time it asks, allow "harbor agent" to find
-devices on your local network (System Settings → Privacy & Security → Local Network). An ad hoc
+its own app bundle so that macOS can grant it: if macOS asks, allow "harbor agent" to find devices
+on your local network (System Settings → Privacy & Security → Local Network); running from the
+helper app was enough on the test Mac, which never asked. An ad hoc
 signed build changes identity with each rebuild, so macOS may ask again after an update.
 
 Keep `roots` out of `~/Desktop`, `~/Documents`, `~/Downloads` and iCloud Drive: macOS asks before a
@@ -180,8 +181,10 @@ The first connection asks you to confirm the host's key: check it before you acc
   from the agent, and closing apps by their main window.
 - Quick Launch commands end to end from a Mac, iPad or Windows client (the quoting is tested
   against a real shell here; the ssh hop and tmux sessions aren't).
-- Everything on macOS: `install-mac.sh`, the LaunchAgents, `codesign`, the tray in the menu bar, and
-  the agent's readings (`host_statistics` CPU, `ioreg` idle, the disk filter, `networksetup`/`route`,
-  Homebrew, `launchd` checks, `open -a` and the AppleScript quit). Their parsers are tested against
-  sample output and both build for osx-arm64, but neither has run on a Mac.
+- On macOS, these have run on a Mac: `install-mac.sh`, both LaunchAgents, ad hoc `codesign`,
+  Harbor.app in the menu bar, pairing, the agent's readings (MAC and gateway MAC included, from the
+  helper app), a `launchd` service check, `harbor-agent status`, and Quick Launch over ssh into the
+  Mac. Not yet: the `xcode` role switch (`open -a` and the AppleScript quit), coming back after a
+  logout or reboot, the tray's Restart, Log, Update and Start at login items, Developer ID signing
+  and notarization, and memory use after a day.
 - The `/display/<machine>/` pass-through end to end (pairing and the signaling WebSocket) against a mounted viewer.
