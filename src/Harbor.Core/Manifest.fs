@@ -255,11 +255,19 @@ let private swVers =
          else
              Map.empty)
 
-/// "Darwin 25.1.0 Darwin Kernel Version 25.1.0: ..." (uname -srv) -> "25.1.0".
+/// "Darwin 25.1.0" (uname -sr; -srv adds the build line) -> "25.1.0". .NET's OSDescription on a
+/// Mac is "macOS 26.1", which names no kernel.
 let darwinKernel (osDescription: string) =
-    match osDescription.Split(' ', StringSplitOptions.RemoveEmptyEntries) with
+    match osDescription.Split([| ' '; '\t'; '\r'; '\n' |], StringSplitOptions.RemoveEmptyEntries) with
     | parts when parts.Length >= 2 && parts[0] = "Darwin" -> Some parts[1]
     | _ -> None
+
+/// uname -sr once per process, like sw_vers.
+let private uname =
+    lazy
+        (match (Proc.run (TimeSpan.FromSeconds 5.) None [ "LC_ALL", "C" ] [ "uname"; "-sr" ]).Result with
+         | Ok o when o.Code = 0 -> o.Out.Trim()
+         | _ -> "")
 
 let private macVersion () =
     swVers.Force().TryFind "ProductVersion"
@@ -281,7 +289,7 @@ let os () : OsInfo =
           Kernel = string Environment.OSVersion.Version; Arch = arch }
     elif OperatingSystem.IsMacOS() then
         { Id = "macos"; Version = macVersion (); PrettyName = description ()
-          Kernel = darwinKernel RuntimeInformation.OSDescription |> Option.defaultValue ""
+          Kernel = darwinKernel (uname.Force()) |> Option.defaultValue ""
           Arch = arch }
     else
         let rel = try parseOsRelease (File.ReadAllText "/etc/os-release") with _ -> Map.empty

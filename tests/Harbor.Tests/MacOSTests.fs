@@ -85,6 +85,12 @@ let ``arp -an fills in macOS's dropped leading zeros`` () =
     Assert.Equal(Some "01:00:5e:00:00:fb", m.TryFind "224.0.0.251")
 
 [<Fact>]
+let ``a MAC macOS hides is no MAC`` () =
+    Assert.Equal(Some "0a:1b:2c:3d:4e:5f", Network.macAddress [| 0x0auy; 0x1buy; 0x2cuy; 0x3duy; 0x4euy; 0x5fuy |])
+    Assert.Equal(None, Network.macAddress [| 2uy; 0uy; 0uy; 0uy; 0uy; 0uy |])
+    Assert.Equal(None, Network.macAddress [||])
+
+[<Fact>]
 let ``networksetup ports say which interface is Wi-Fi`` () =
     let out =
         "\nHardware Port: Ethernet Adapter (en4)\nDevice: en4\nEthernet Address: aa:bb:cc:dd:ee:01\n\n"
@@ -108,6 +114,8 @@ let ``sw_vers and uname name the Mac's OS`` () =
     let sw = Manifest.parseSwVers "ProductName:\t\tmacOS\nProductVersion:\t\t26.1\nBuildVersion:\t\t25B78\n"
     Assert.Equal("macOS 26.1", Manifest.macName sw)
     Assert.Equal("macOS 26.1 (a)", Manifest.macName (sw.Add("ProductVersionExtra", "(a)")))
+    Assert.Equal(Some "25.1.0", Manifest.darwinKernel "Darwin 25.1.0\n")
+    Assert.Equal(None, Manifest.darwinKernel "macOS 26.1") // .NET's OSDescription
     Assert.Equal(Some "25.1.0", Manifest.darwinKernel "Darwin 25.1.0 Darwin Kernel Version 25.1.0: Mon Oct 20 19:34:05 PDT 2025; root:xnu-12377.41.6~2/RELEASE_ARM64_T8103")
     Assert.Equal(None, Manifest.darwinKernel "Linux 6.8.0-50-generic #51-Ubuntu SMP")
 

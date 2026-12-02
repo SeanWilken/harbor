@@ -91,10 +91,14 @@ let private arpTable () : Task<Map<string, string>> =
             return (try parseArp (File.ReadAllText "/proc/net/arp") with _ -> Map.empty)
     }
 
-let private macOf (n: NetworkInterface) =
-    match n.GetPhysicalAddress().GetAddressBytes() with
-    | [||] -> None
-    | b -> Some(b |> Array.map (fun x -> x.ToString "x2") |> String.concat ":")
+/// Hardware address bytes -> "aa:bb:..". None when there is none, or when macOS hides it:
+/// a process without Local Network access sees every MAC as 02:00:00:00:00:00.
+let macAddress (bytes: byte[]) =
+    match bytes |> Array.map (fun x -> x.ToString "x2") |> String.concat ":" with
+    | "" | "00:00:00:00:00:00" | "02:00:00:00:00:00" -> None
+    | m -> Some m
+
+let private macOf (n: NetworkInterface) = macAddress (n.GetPhysicalAddress().GetAddressBytes())
 
 /// Up, non-virtual interfaces that have at least one address.
 let interfaces () : Task<NetInterface[]> =
