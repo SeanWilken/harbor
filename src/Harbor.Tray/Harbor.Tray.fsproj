@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- harbor-tray: a tray icon showing whether this machine is tethered to its hub, with "Open harbor",
+  <!-- harbor-tray: a tray icon (the menu bar on macOS) showing whether this machine is tethered to its hub, with "Open harbor",
        "Pair a device" (on the hub) and "Pair with hub" (on agents). Desktops only; it reads the
        agent's status file and the hub's loopback API, and never runs the agent itself. -->
   <PropertyGroup>
@@ -17,11 +17,21 @@
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <DebugType>none</DebugType>
   </PropertyGroup>
+  <!-- macOS: no single file. deploy/install-mac.sh copies the publish output into Harbor.app/Contents/MacOS,
+       where each native library is signed in place (a single file would extract unsigned copies at run time,
+       which the hardened runtime of a notarized build refuses). See docs/MACOS_SIGNING.md. -->
+  <PropertyGroup Condition="$(RuntimeIdentifier.StartsWith('osx'))">
+    <PublishSingleFile>false</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>false</IncludeNativeLibrariesForSelfExtract>
+    <!-- no culture folders: Contents/MacOS should hold code, not directories -->
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
   <ItemGroup>
     <Compile Include="Hub.fs" />
     <Compile Include="Icons.fs" />
     <Compile Include="Windows.fs" />
     <Compile Include="Supervisor.fs" />
+    <Compile Include="Launchd.fs" />
     <Compile Include="Autostart.fs" />
     <Compile Include="Update.fs" />
     <Compile Include="AgentControl.fs" />

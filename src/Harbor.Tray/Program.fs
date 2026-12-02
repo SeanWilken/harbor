@@ -44,6 +44,7 @@ let private roleLine (s: AgentStatus.Status) =
 let private openUrl (url: string) =
     try
         if OperatingSystem.IsWindows() then Process.Start(ProcessStartInfo(url, UseShellExecute = true)) |> ignore
+        elif OperatingSystem.IsMacOS() then Process.Start("open", url) |> ignore
         else Process.Start("xdg-open", url) |> ignore
     with ex ->
         eprintfn $"open {url}: {ex.Message}"
@@ -73,7 +74,7 @@ type App() =
     let control =
         match agent with
         | Some a -> Some(AgentControl.supervised a openUrl)
-        | None -> AgentControl.installedUnit () |> Option.map AgentControl.ofUnit
+        | None -> AgentControl.installed ()
     let mutable lastMenu = ""
 
     override this.Initialize() =
@@ -212,4 +213,6 @@ let main argv =
     AppBuilder
         .Configure<App>()
         .UsePlatformDetect()
+        // menu bar only, no Dock icon (Harbor.app's Info.plist also sets LSUIElement)
+        .With(MacOSPlatformOptions(ShowInDock = false))
         .StartWithClassicDesktopLifetime(argv, ShutdownMode.OnExplicitShutdown)

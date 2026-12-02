@@ -72,40 +72,52 @@ Then edit `roots` in that config, install `deploy/harbor-agent.service` (systemd
 inside), and `loginctl enable-linger "$USER"` on a headless machine. `harbor-agent status` shows the
 tether state; on a desktop add the tray (`deploy/harbor-tray.desktop`).
 
-## 4b. macOS (agent only)
+## 5. macOS (agent + menu-bar app)
 
-Needs the .NET 10 SDK (`brew install --cask dotnet-sdk`), git (Xcode or its command line tools)
-and Tailscale on the hub's tailnet. From a checkout of this repository:
+Needs the .NET 10 SDK (`brew install --cask dotnet-sdk`), git (`xcode-select --install`) and
+Tailscale logged in to the same tailnet. From a checkout of this repository, no sudo:
 
 ```sh
-dotnet test tests/Harbor.Tests                  # optional: the suite runs on macOS too
 deploy/install-mac.sh --hub http://100.101.1.10:7420 --code ABCD-EFGH
 ```
 
-It builds `harbor-agent` for `osx-arm64` (or `osx-x64` on an Intel Mac) into
-`~/.local/share/harbor/agent`, links `~/.local/bin/harbor-agent`, writes
-`~/.config/harbor/harbor.json` on the first run (roots: whichever of `~/Developer`, `~/src`,
-`~/repos`, `~/code` exist), and installs the LaunchAgent `local.harbor.agent` from
-`deploy/harbor-agent.plist`. It runs at login, restarts after any exit, and runs at low priority.
-Re-run it, or `deploy/update-mac.sh` (`git pull --ff-only`, then install), to update; the config is
-kept. No sudo anywhere.
+It builds `harbor-agent` into `~/.local/share/harbor/agent` (linked from `~/.local/bin/harbor-agent`)
+and `Harbor.app` into `~/Applications`, writes `~/.config/harbor/config.json` on the first run
+(`--roots '<dir> <dir>'` to choose; by default whichever of `~/Developer`, `~/src`, `~/repos`,
+`~/Projects` exist), then starts the agent as a LaunchAgent (`local.harbor.agent`, restarted if it
+exits, low priority, log in `~/Library/Logs/harbor-agent.log`) and the tray in the menu bar (no Dock
+icon). Both start again at login. `--machine` sets the name; without `--code`, approve the Mac in the
+hub's Pending tab.
 
-- Log: `tail -f ~/Library/Logs/harbor-agent.log`. State: `launchctl print gui/$(id -u)/local.harbor.agent`.
-- Check: `harbor-agent status --config ~/.config/harbor/harbor.json`.
-- One-off look without installing: `dotnet publish src/Harbor.Agent -c Release -r osx-arm64 -o out`,
-  then `out/harbor-agent snapshot --config <config>` prints what a push would carry.
-- **Keep roots out of `~/Desktop`, `~/Documents`, `~/Downloads` and iCloud Drive.** macOS privacy
-  controls (TCC) prompt for, or silently deny, a background agent reading them. A denied folder is
-  skipped, not fatal. `~/Developer` is the usual place.
-- **Roles that stop apps** ask them to quit through AppleScript. The first time, macOS asks whether
-  harbor-agent may control that app (System Settings → Privacy & Security → Automation).
-- What macOS reports: CPU, memory (Activity Monitor's "available"), load, uptime (including sleep),
-  input idle, the data volume (APFS system volumes and Xcode's simulator images are left out), Wi-Fi
-  versus Ethernet, the tailnet, and Homebrew formulae and casks with their upgrades (`brew` and
-  `cask`). No GPU figures (Apple's need root) and no power profiles (`pmset` needs root).
-- A closed lid stops the agent; after three missed pushes the hub marks the Mac offline, which is right.
+Keep `roots` out of `~/Desktop`, `~/Documents`, `~/Downloads` and iCloud Drive: macOS asks before a
+background process reads those, or silently refuses.
+A denied folder is skipped, not fatal.
 
-## 5. iPads and phones
+What the agent reports on a Mac: CPU, memory (Activity Monitor's "available"), load, uptime
+(including sleep), input idle, the data volume (APFS system volumes and Xcode's simulator images are
+left out), Wi-Fi versus Ethernet, the tailnet, and Homebrew formulae and casks with their upgrades
+(`brew` and `cask` sets). There are no GPU figures (Apple's need root) and no power profiles (`pmset`
+needs root): a role's `power` is noted as unavailable, not failed. Roles that stop apps ask them to
+quit through AppleScript, and the first time macOS asks whether harbor-agent may control that app
+(System Settings → Privacy & Security → Automation). Services can check a LaunchAgent with
+`{ "kind": "launchd", "label": "…" }`. A closed lid stops the agent, and after three missed pushes
+the hub marks the Mac offline, which is right.
+
+To look before installing: `dotnet test tests/Harbor.Tests`, then
+`dotnet publish src/Harbor.Agent -c Release -r osx-arm64 -o out` and
+`out/harbor-agent snapshot --config <config>` prints what a push would carry.
+
+The tray works as on Linux: **Update harbor…** runs `deploy/update-mac.sh` in Terminal
+(`git pull --ff-only`, then the installer again, config kept), **Restart agent** is `launchctl
+kickstart -k`, **Agent log** follows the log file in Terminal, and **Start at login** writes or
+removes `~/Library/LaunchAgents/local.harbor.tray.plist`. `deploy/install-mac.sh --uninstall`
+removes everything but the config.
+
+Check: `harbor-agent status`, `launchctl print gui/$(id -u)/local.harbor.agent`. Builds are signed
+ad hoc, which is all a Mac needs for code built on it; [MACOS_SIGNING.md](MACOS_SIGNING.md) covers
+Developer ID signing and notarization.
+
+## 6. iPads and phones
 
 Harbor and each machine's desktop viewer are separate Home Screen apps.
 
@@ -150,7 +162,7 @@ Use OpenSSH with keys only (no passwords). With tmux on the host, each launch is
 that survives a closed laptop, and the repo row lists them to reconnect. Linux and macOS hosts only.
 The first connection asks you to confirm the host's key: check it before you accept.
 
-For the agent on a Mac, see section 4b; [MACOS_PORT.md](MACOS_PORT.md) is the porting brief.
+**macOS:** see section 5; [MACOS_PORT.md](MACOS_PORT.md) is the porting brief.
 
 ## What's not verified yet
 
@@ -162,9 +174,8 @@ For the agent on a Mac, see section 4b; [MACOS_PORT.md](MACOS_PORT.md) is the po
   from the agent, and closing apps by their main window.
 - Quick Launch commands end to end from a Mac, iPad or Windows client (the quoting is tested
   against a real shell here; the ssh hop and tmux sessions aren't).
-- The macOS agent on a real Mac. Its parsers are tested against sample output, and it builds for
-  `osx-arm64`, but none of these has run on macOS yet: `host_statistics` CPU, `ioreg` idle, the
-  disk filter, `networksetup`/`route` network kinds and gateway, Homebrew sets, `launchd` checks,
-  role actions (`open -a`, the AppleScript quit and its Automation prompt), `install-mac.sh` and
-  the LaunchAgent across logout and reboot, and the agent's memory after a day.
+- Everything on macOS: `install-mac.sh`, the LaunchAgents, `codesign`, the tray in the menu bar, and
+  the agent's readings (`host_statistics` CPU, `ioreg` idle, the disk filter, `networksetup`/`route`,
+  Homebrew, `launchd` checks, `open -a` and the AppleScript quit). Their parsers are tested against
+  sample output and both build for osx-arm64, but neither has run on a Mac.
 - The `/display/<machine>/` pass-through end to end (pairing and the signaling WebSocket) against a mounted viewer.

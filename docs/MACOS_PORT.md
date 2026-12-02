@@ -53,8 +53,8 @@ still run and report everything else. Missing figures are `None`, not errors.
 | `src/Harbor.Core/Roles.fs` | `powerprofilesctl`, systemd user units, `kill -TERM` | below |
 | `src/Harbor.Core/Services.fs` | systemd checks | a `launchd` check kind |
 | `src/Harbor.Core/AgentStatus.fs` | `~/.local/state/harbor` | keep it: the tray and CLI already look there |
-| `deploy/` | systemd units, `install-hub.sh`, `update-linux.sh` | `install-mac.sh`, a LaunchAgent plist, `update-mac.sh` |
-| `src/Harbor.Tray/*` | Linux tray, systemd control | later, see the last section |
+| `deploy/` | systemd units, `install-hub.sh`, `update-linux.sh` | done: `install-mac.sh`, `deploy/macos/*.plist`, `update-mac.sh` (verify on the Mac) |
+| `src/Harbor.Tray/*` | Linux tray, systemd control | done: launchd control, Harbor.app (verify on the Mac), see the last section |
 
 ### Resources (`Resources.fs`)
 
@@ -184,13 +184,18 @@ reports `state = running`. Add it to the `Check` union, `describe` and the confi
 - [ ] `docs/INSTALL.md` has a macOS section; "What's not verified yet" says what wasn't tested.
 - [ ] The staged diff has no real names, addresses or paths.
 
-## Later: the tray
+## The tray
 
-The Avalonia tray can run in the macOS menu bar. It needs:
-- `AgentControl.fs`: restart via `launchctl kickstart -k gui/$(id -u)/<label>`, and the log via
-  `open -a Terminal` running `tail -f ~/Library/Logs/harbor-agent.log`;
-- `Autostart.fs`: a LaunchAgent for the tray;
+Written but not yet run on a Mac (see `docs/MACOS_SIGNING.md` for signing):
+- `Launchd.fs`: the `local.harbor.agent` and `local.harbor.tray` labels, the `gui/<uid>` domain;
+- `AgentControl.fs`: restart via `launchctl kickstart -k gui/<uid>/local.harbor.agent`, the log via
+  Terminal running `tail -f ~/Library/Logs/harbor-agent.log` (a `.command` file, so no Automation
+  permission is asked for);
+- `Autostart.fs`: the tray's own LaunchAgent, written or removed (launchd reads it at login);
 - `Update.fs`: run `update-mac.sh` in Terminal;
-- `LSUIElement` so it has no Dock icon.
+- `Program.fs`: `open` for URLs, and no Dock icon (`MacOSPlatformOptions.ShowInDock = false`);
+- `deploy/macos/Info.plist`: `LSUIElement` for `~/Applications/Harbor.app`, which `install-mac.sh`
+  assembles from the tray's publish output (not a single file on macOS).
 
-It isn't needed for the Mac to be useful in harbor. Do it after the agent is solid.
+To check on the Mac: the anchor shows in the menu bar and changes colour, the menu opens, nothing
+appears in the Dock or the app switcher, and each item above does what it says.

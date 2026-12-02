@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Hardened-runtime exceptions .NET needs, used only when signing with a Developer ID
+     (HARBOR_SIGN_IDENTITY; see docs/MACOS_SIGNING.md). An ad hoc signed local build doesn't use them. -->
+<plist version="1.0">
+<dict>
+    <!-- the JIT writes and runs code -->
+    <key>com.apple.security.cs.allow-jit</key>
+    <true/>
+    <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+    <true/>
+    <!-- the runtime and Avalonia/Skia load native libraries signed by their own publishers -->
+    <key>com.apple.security.cs.disable-library-validation</key>
+    <true/>
+</dict>
+</plist>

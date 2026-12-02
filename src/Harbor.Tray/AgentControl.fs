@@ -1,5 +1,6 @@
 /// The tray's "Restart agent" and "Agent log": the agent it supervises (Windows, --agent), else the
-/// harbor systemd user unit that runs it (Linux: harbor-hub runs the hub and its agent together).
+/// harbor systemd user unit that runs it (Linux: harbor-hub runs the hub and its agent together),
+/// else the agent's LaunchAgent (macOS, deploy/install-mac.sh).
 module Harbor.Tray.AgentControl
 
 open System
@@ -21,7 +22,7 @@ let private unitDir () =
 
 /// The installed unit that runs this machine's agent; the hub's comes first, since it runs `both`.
 let installedUnit () : string option =
-    if OperatingSystem.IsWindows() then None
+    if OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() then None
     else [ "harbor-hub"; "harbor-agent" ] |> List.tryFind (fun u -> File.Exists(Path.Combine(unitDir (), u + ".service")))
 
 let private systemctl (args: string list) =
@@ -36,3 +37,20 @@ let ofUnit (unitName: string) =
     { RestartLabel = if unitName = "harbor-hub" then "Restart hub + agent" else "Restart agent"
       Restart = fun () -> systemctl [ "restart"; unitName ]
       ShowLog = fun () -> Update.inTerminal [ "journalctl"; "--user"; "-u"; unitName; "-n"; "200"; "-f" ] }
+
+/// The agent's LaunchAgent, when deploy/install-mac.sh installed it.
+let installedLaunchAgent () : string option =
+    if OperatingSystem.IsMacOS() && File.Exists(Launchd.plistPath Launchd.agentLabel) then Some Launchd.agentLabel
+    else None
+
+/// `kickstart -k` restarts the agent in place (launchd's KeepAlive would also bring a killed one back).
+let ofLaunchAgent (label: string) =
+    { RestartLabel = "Restart agent"
+      Restart = fun () -> Launchd.launchctl [ "kickstart"; "-k"; $"{Launchd.domain ()}/{label}" ]
+      ShowLog = fun () -> Update.inTerminal [ "tail"; "-n"; "200"; "-f"; Launchd.agentLog () ] }
+
+/// What this machine's tray controls when it doesn't supervise the agent itself.
+let installed () : Control option =
+    match installedLaunchAgent () with
+    | Some label -> Some(ofLaunchAgent label)
+    | None -> installedUnit () |> Option.map ofUnit

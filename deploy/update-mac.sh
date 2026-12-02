@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
-# Update harbor-agent on this Mac: fast-forward the checkout it was installed from, then re-run the
-# installer (rebuild, keep config, restart the LaunchAgent).
+# Update harbor on this Mac: fast-forward the checkout it was installed from, then re-run the
+# installer (rebuild, keep config, restart the agent and the tray). The tray's "Update harbor..." runs this.
 set -eu
 repo=$(cd "$(dirname "$0")/.." && pwd)
 echo "Updating $repo ..."
@@ -9,4 +9,4 @@ if ! git -C "$repo" pull --ff-only; then
     exit 1
 fi
 "$repo/deploy/install-mac.sh"
-echo "Done."
+echo "Done. This window can be closed."
